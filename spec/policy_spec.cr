@@ -1,88 +1,67 @@
 require "./spec_helper"
 
-describe Awsm::Wasi::Http::Policy do
-  it "enforces exact and wildcard host allowlists and denylists" do
-    policy = Awsm::Wasi::Http::Policy.new(
-      allowed_hosts: ["api.example.com", "*.trusted.org"],
-      denied_hosts: ["blocked.trusted.org"],
-    )
+private def allowed(url : String, policy : H::Policy)
+  policy.check(get(url))
+end
 
-    policy.host_allowed?("api.example.com").should be_true
-    policy.host_allowed?("API.EXAMPLE.COM").should be_true
-    policy.host_allowed?("sub.trusted.org").should be_true
-    policy.host_allowed?("a.b.trusted.org").should be_true
-    policy.host_allowed?("trusted.org").should be_false
-    policy.host_allowed?("nottrusted.org").should be_false
-    policy.host_allowed?("blocked.trusted.org").should be_false
-    policy.host_allowed?("evil.com").should be_false
+describe H::Policy do
+  it "allows nothing by default" do
+    http_error(:request_denied) { allowed("https://example.com/", H::Policy.new) }
   end
 
-  it "blocks private, loopback, link-local, CGNAT, and IPv4-mapped IPv6 addresses by default" do
-    private_ips = [
-      "127.0.0.1",
-      "127.255.255.254",
-      "10.0.0.1",
-      "172.16.0.1",
-      "172.31.255.255",
-      "192.168.1.1",
-      "169.254.169.254",
-      "100.64.0.1",
-      "0.0.0.0",
-      "224.0.0.1",
-      "::1",
-      "::",
-      "fc00::1",
-      "fd12:3456::1",
-      "fe80::1",
-      "fe80::1%en0",
-      "::ffff:127.0.0.1",
-      "::ffff:169.254.169.254",
-    ]
-
-    private_ips.each do |ip|
-      Awsm::Wasi::Http::Policy.private_ip?(ip).should be_true, "Expected #{ip} to be private"
+  it "matches hosts" do
+    policy = H::Policy.new(["Example.com", "*.trusted.org", "192.0.2.0/24"])
+    policy.denied_hosts = ["bad.trusted.org"]
+    {"example.com", "EXAMPLE.COM.", "a.trusted.org", "a.b.trusted.org.", "192.0.2.9"}.each { |host| policy.allows_host?(host).should be_true }
+    {"xexample.com", "a.example.com", "trusted.org", ".trusted.org", "bad.trusted.org", "BAD.trusted.org.", "192.0.3.1"}.each do |host|
+      policy.allows_host?(host).should be_false
     end
-
-    public_ips = [
-      "93.184.216.34",
-      "1.1.1.1",
-      "8.8.8.8",
-      "172.32.0.1",
-      "2606:2800:220:1:248:1893:25c8:1946",
-      "::ffff:93.184.216.34",
-    ]
-
-    public_ips.each do |ip|
-      Awsm::Wasi::Http::Policy.private_ip?(ip).should be_false, "Expected #{ip} to be public"
-    end
+    H::Policy.new(["*"]).allows_host?("anything").should be_true
   end
 
-  it "validates scheme, port, host, SSRF, and body size on OutgoingRequest" do
-    policy = Awsm::Wasi::Http::Policy.new(
-      allowed_hosts: ["api.example.com"],
-      allowed_ports: [443],
-      allowed_schemes: ["https"],
-      allow_private_ips: false,
-      max_request_body_bytes: 16_u64,
-    )
+  it "finds where a request goes" do
+    policy = H::Policy.new(["*"])
+    allowed("https://a/", policy).should eq H::Policy::Target.new("a", 443, true)
+    allowed("http://A/", policy).should eq H::Policy::Target.new("a", 80, false)
+    http_error(:request_denied) { allowed("http://a:8080/", policy) }
+    policy.allowed_ports = nil
+    allowed("http://[::1]:8080/", policy).should eq H::Policy::Target.new("::1", 8080, false)
+    policy.allowed_schemes = ["https"]
+    http_error(:request_denied) { allowed("http://a/", policy) }
+  end
 
-    ok_req = Awsm::Wasi::Http::OutgoingRequest.from_uri("https://api.example.com/v1")
-    policy.validate_request(ok_req).should be_nil
+  it "refuses what it cannot parse exactly" do
+    policy = H::Policy.new(["*"])
+    {"user@a", "a%2eb", "a:99999", "a..b", "a,b", "a:"}.zip({true, true, true, true, true, false}) do |authority, refused|
+      request = H::Request.new
+      request.authority = authority
+      if refused
+        http_error(:request_uri_invalid) { policy.check(request) }
+      else
+        policy.check(request).port.should eq 443
+      end
+    end
+    http_error(:request_uri_invalid) { policy.check(H::Request.new) }
+    http_error(:request_method_invalid) { policy.check(get("http://a/", "CONNECT")) }
+    request = get("http://a/")
+    request.scheme = "ftp"
+    http_error(:request_denied) { policy.check(request) }
+  end
 
-    http_req = Awsm::Wasi::Http::OutgoingRequest.from_uri("http://api.example.com/v1")
-    policy.validate_request(http_req).not_nil!.kind.should eq(Awsm::Wasi::Http::ErrorCode::Kind::HttpRequestDenied)
-
-    bad_port = Awsm::Wasi::Http::OutgoingRequest.from_uri("https://api.example.com:8443/v1")
-    policy.validate_request(bad_port).not_nil!.kind.should eq(Awsm::Wasi::Http::ErrorCode::Kind::HttpRequestDenied)
-
-    ssrf_req = Awsm::Wasi::Http::OutgoingRequest.from_uri("https://169.254.169.254/latest/meta-data")
-    policy.validate_request(ssrf_req).not_nil!.kind.should eq(Awsm::Wasi::Http::ErrorCode::Kind::DestinationIpProhibited)
-
-    localhost_req = Awsm::Wasi::Http::OutgoingRequest.from_uri("https://localhost/admin")
-    policy.validate_request(localhost_req).not_nil!.kind.should eq(Awsm::Wasi::Http::ErrorCode::Kind::DestinationIpProhibited)
-
-    big_req = Awsm::Wasi::Http::OutgoingRequest.from_uri("https://api.example.com/upload")
-    big_req.body.write("01234567890123456789")
-    policy.validate_request(big_req).not_nil!.kind.should eq(Awsm::Wasi::Http::ErrorCode::Kind::HttpRequestBodySize)
+  it "allows only globally reachable addresses" do
+    policy = H::Policy.new(["*"])
+    %w(0.0.0.0 10.1.2.3 100.64.0.1 127.0.0.1 169.254.169.254 172.31.0.1 192.0.0.1 192.0.2.1 192.88.99.1 192.168.1.1
+      198.18.0.1 198.51.100.1 203.0.113.1 224.0.0.1 240.0.0.1 255.255.255.255 :: ::1 ::ffff:10.0.0.1 ::ffff:127.0.0.1
+      ::127.0.0.1 64:ff9b::7f00:1 64:ff9b:1::1 100::1 2001::1 2001:db8::1 2002:7f00:1:: 3fff::1 fc00::1 fd00::1 fe80::1
+      fec0::1 ff02::1).each do |address|
+      {address, policy.allows_address?(::Socket::IPAddress.new(address, 80))}.should eq({address, false})
+    end
+    %w(1.1.1.1 100.63.255.255 172.32.0.1 198.20.0.1 2606:4700::1111 2a00:1450::1).each do |address|
+      {address, policy.allows_address?(::Socket::IPAddress.new(address, 80))}.should eq({address, true})
+    end
+    policy.denied_hosts = ["1.1.1.0/24"]
+    policy.allows_address?(::Socket::IPAddress.new("1.1.1.1", 80)).should be_false
+    policy.allow_private_networks = true
+    policy.allows_address?(::Socket::IPAddress.new("127.0.0.1", 80)).should be_true
   end
 end
