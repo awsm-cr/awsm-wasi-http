@@ -1,5 +1,8 @@
 require "awsm-wasi"
 require "awsm-component-runtime"
+require "./awsm/wasi/http/support/types"
+require "./awsm/wasi/http/support/resource_table"
+require "./awsm/wasi/http/support/io"
 require "./awsm/wasi/http/types/method"
 require "./awsm/wasi/http/types/scheme"
 require "./awsm/wasi/http/types/error_code"
