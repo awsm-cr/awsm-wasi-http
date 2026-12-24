@@ -22,7 +22,7 @@ module Awsm::WASI::HTTP
     # common in practice.
     def path_with_query?(text : String) : Bool
       return true if text == "*"
-      {'/', '?'}.any? { |start| text.starts_with?(start) } && text.each_byte.all? { |byte| byte > 0x20 && byte != 0x7f && byte != '#'.ord }
+      {'/', '?'}.any? { |start| text.starts_with?(start) } && text.each_byte.all? { |byte| byte > 0x20 && !byte.unsafe_chr.in?('\u007f', '#', '<', '>', '`') }
     end
 
     private AUTHORITY = %r{\A(?:[-\w.~%!$&'()*+,;=:]*@)?(?:\[[0-9A-Fa-f:.]+\]|[-\w.~%!$&'()*+,;=]+)(?::[0-9]{0,5})?\z}

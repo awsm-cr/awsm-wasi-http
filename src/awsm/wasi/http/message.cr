@@ -48,7 +48,7 @@ module Awsm::WASI::HTTP
     getter authority : String?
     getter path_with_query : String?
     getter headers : Fields
-    getter body : Body
+    property body : Body
     property timeouts : Timeouts = Timeouts.new
     getter transmission : Transmission = Transmission.new
 
@@ -63,7 +63,8 @@ module Awsm::WASI::HTTP
 
     def scheme=(value : String?)
       raise ArgumentError.new("invalid scheme") unless value.nil? || Syntax.scheme?(value)
-      @scheme = value.try(&.downcase)
+      known = value.try(&.downcase)
+      @scheme = known.in?("http", "https") ? known : value
     end
 
     def authority=(value : String?)
@@ -76,13 +77,19 @@ module Awsm::WASI::HTTP
       raise ArgumentError.new("invalid path") unless value.nil? || Syntax.path_with_query?(value)
       @path_with_query = value
     end
+
+    # Gives up on a request that was not sent, or whose rest is not wanted.
+    def close : Nil
+      body.close
+      transmission.finish(Error.new(:internal_error, "the request was not sent"))
+    end
   end
 
   # An HTTP response, sent or received.
   class Response
     getter status : Int32
     getter headers : Fields
-    getter body : Body
+    property body : Body
     getter transmission : Transmission = Transmission.new
 
     def initialize(status : Int32 = 200, @headers : Fields = Fields.new, @body : Body = Body.of(""))
@@ -94,6 +101,12 @@ module Awsm::WASI::HTTP
     def status=(value : Int32)
       raise ArgumentError.new("invalid status") unless 100 <= value <= 599
       @status = value
+    end
+
+    # Gives up on a response that was not sent, or whose rest is not wanted.
+    def close : Nil
+      body.close
+      transmission.finish(Error.new(:internal_error, "the response was not sent"))
     end
   end
 end

@@ -1,3 +1,5 @@
 require "awsm-wasi"
 require "./awsm/wasi/http/client"
 require "./awsm/wasi/http/server"
+require "./awsm/wasi/http/linker"
+require "./awsm/wasi/http/component_handler"
