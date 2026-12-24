@@ -1,5 +1,8 @@
 # awsm-wasi-http
 
+> [!WARNING]
+> **Experimental.** It is **not** yet reachable from a guest component, and its outbound request policy has known bypasses.
+
 [![CI](https://github.com/awsm-cr/awsm-wasi-http/actions/workflows/ci.yml/badge.svg)](https://github.com/awsm-cr/awsm-wasi-http/actions/workflows/ci.yml)
 
 Pure Crystal implementation of **`wasi:http@0.2.0`** and **`wasi:http@0.3.0`** for WebAssembly components, built on [`awsm-wasi`](https://github.com/awsm-cr/awsm-wasi) and [`awsm-component-runtime`](https://github.com/awsm-cr/awsm-component-runtime).
