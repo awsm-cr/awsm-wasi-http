@@ -1,0 +1,15 @@
+name: awsm-wasi-http
+version: 0.1.0
+
+authors:
+  - Stephen Belanger <admin@stephenbelanger.com>
+
+crystal: '>= 1.18.2'
+
+dependencies:
+  awsm-wasi:
+    github: awsm-cr/awsm-wasi
+  awsm-component-runtime:
+    github: awsm-cr/awsm-component-runtime
+
+license: MIT
