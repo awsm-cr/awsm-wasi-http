@@ -80,26 +80,18 @@ module Awsm::WASI::HTTP
   end
 
   # :nodoc:
-  # Tells globally reachable addresses from all others, after the IANA special
-  # purpose registries.
+  # Tells globally reachable addresses from all others.
   module AddressRanges
-    IPV4 = ranges %w(
-      0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.0.2.0/24
-      192.88.99.0/24 192.168.0.0/16 198.18.0.0/15 198.51.100.0/24 203.0.113.0/24 224.0.0.0/4 240.0.0.0/4)
+    # Only these IPv6 addresses are assigned to hosts on the internet.
+    IPV6_GLOBAL = VSock::Middleware::CIDR.parse?("2000::/3").not_nil!
 
-    # Within 2000::/3. 2001::/23 and 2002::/16 include tunnels to IPv4 addresses.
-    IPV6 = ranges %w(2001::/23 2001:db8::/32 2002::/16 3fff::/20)
-
-    IPV6_GLOBAL = ranges %w(2000::/3)
-
-    private def self.ranges(list : Array(String)) : Array(VSock::Middleware::CIDR)
-      list.map { |range| VSock::Middleware::CIDR.parse?(range) || raise ArgumentError.new(range) }
+    SPECIAL = VSock::Middleware::FilteringRules::PRIVATE_NETWORK_CIDRS.map do |range|
+      VSock::Middleware::CIDR.parse?(range) || raise ArgumentError.new(range)
     end
 
     def self.global?(text : String) : Bool
       address = VSock::Middleware::CanonicalIP.parse?(text.partition('%')[0]) || return false
-      return IPV4.none?(&.matches?(address)) if address.v4?
-      IPV6_GLOBAL.any?(&.matches?(address)) && IPV6.none?(&.matches?(address))
+      (address.v4? || IPV6_GLOBAL.matches?(address)) && SPECIAL.none?(&.matches?(address))
     end
   end
 end
