@@ -179,6 +179,19 @@ describe H::Client do
     http_error(:internal_error) { World.new.client.send(get("http://a.test/", headers: fields({"content-length", "x"}))) }
   end
 
+  it "checks requests without sending them" do
+    client = World.new.client
+    client.check(get("http://a.test/"))
+    http_error(:request_denied) { client.check(get("http://example.com/")) }
+    http_error(:request_body_size) { client.check(get("http://a.test/", headers: fields({"content-length", "5"}))) }
+  end
+
+  it "refuses malformed trailers" do
+    world = World.new
+    world.answer("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n0\r\nno colon\r\n\r\n")
+    http_error(:protocol_error) { text(world.client.send(get("http://a.test/"))) }
+  end
+
   it "refuses responses whose end is ambiguous" do
     {
       "HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nab" => H::ErrorKind::ProtocolError,
@@ -349,6 +362,8 @@ describe H::Server do
       "GET / HTTP/1.1\r\n\r\n",
       "GET / HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n",
       "GET / HTTP/1.1\r\nHost: a/b\r\n\r\n",
+      "GET / HTTP/1.1\r\nHost: user@a\r\n\r\n",
+      "GET http://user@a/ HTTP/1.1\r\nHost: a\r\n\r\n",
       "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
       "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nab",
       "nonsense\r\n\r\n",
@@ -362,6 +377,23 @@ describe H::Server do
     server.local_address.address.should eq PUBLIC
     server.max_connections.should eq 256
     server.close
+  end
+
+  it "sends interim responses before the final one" do
+    world = World.new
+    failures = [] of H::ErrorKind
+    server = world.serve do |request|
+      {101, 200, 99}.each { |status| failures << expect_raises(H::Error) { request.inform(status) }.kind }
+      request.inform(103, fields({"link", "x"}))
+      H::Response.new(204)
+    end
+    socket = world.memory.socket.new(PUBLIC, 80)
+    socket << "GET / HTTP/1.1\r\nHost: a\r\n\r\n"
+    socket.flush
+    socket.gets_to_end.should start_with "HTTP/1.1 103 \r\nlink: x\r\n\r\nHTTP/1.1 204 No Content\r\n"
+    failures.should eq [H::ErrorKind::InternalError, H::ErrorKind::ProtocolError, H::ErrorKind::ProtocolError]
+    server.close
+    http_error(:internal_error) { get("http://a.test/").inform(103) }
   end
 
   it "does not disguise a failed response as a complete one" do

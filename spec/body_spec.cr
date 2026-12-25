@@ -70,4 +70,53 @@ describe H::Body do
     big = H::Body.of("x" * (H::Body::CAPACITY * 2))
     big.read_all.size.should eq H::Body::CAPACITY * 2
   end
+
+  it "shows its content before it is taken" do
+    body = H::Body.new(length: 5_u64)
+    body.peek.should be_nil
+    body.write("hello".to_slice)
+    body.peek.should eq "hello".to_slice
+    body.skip(2)
+    body.length.should eq 3
+    body.peek.should eq "llo".to_slice
+    body.skip(3)
+    body.peek.should be_nil
+    body.finish
+    body.peek.should eq Bytes.empty
+  end
+
+  it "makes others wait while somebody still has to take their part" do
+    body = H::Body.of("hello")
+    body.hold
+    body.read_ready?.should be_false
+    body.peek.should be_nil
+    spawn { body.skip(4); body.release }
+    body.length.should eq 1
+    String.new(body.read_all).should eq "o"
+  end
+
+  it "lets the producer wait for demand" do
+    body = H::Body.new
+    demand = Channel(Bool).new(2)
+    spawn { demand.send(body.wait_for_reader) }
+    Fiber.yield
+    select
+    when demand.receive then fail "nobody asked yet"
+    else
+    end
+    body.try_read(Bytes.new(1)).should be_nil
+    demand.receive.should be_true
+    body.close
+    body.wait_for_reader.should be_false
+  end
+
+  it "can be restricted, but not beyond what was allowed" do
+    body = H::Body.new(limit: 3_u64)
+    body.restrict(9_u64)
+    http_error(:request_body_size) { body.write("long".to_slice) }
+    http_error(:request_body_size) { body.finish }
+    body = H::Body.new
+    body.restrict(3_u64)
+    http_error(:request_body_size) { body.write("long".to_slice) }
+  end
 end
