@@ -18,8 +18,13 @@ module Awsm::WASI::HTTP
 
     # Longest time that a request may take from its arrival to the end of its
     # response, after which the component is stopped, whatever it does. nil allows
-    # any.
-    property time_limit : Time::Span?
+    # any, which lets a few clients or a stuck component occupy a server for good.
+    property time_limit : Time::Span? = ComponentRun::TIME_LIMIT
+
+    # Memory that the instances of all requests may take together, 2 GiB unless
+    # changed. When there is none left, requests fail. nil allows any. May be
+    # shared with other handlers and filters.
+    property memory_budget : Runtime::MemoryBudget? = ComponentRun.memory_budget
 
     # *linker* must define what the component imports. *config* applies to all
     # requests, *limits* to each. *client* sends the component's own requests,
@@ -33,7 +38,7 @@ module Awsm::WASI::HTTP
     # Raises `Error` if the component reported one, and whatever else made it
     # fail. The response must be sent or closed, which ends the instance.
     def call(request : Request) : Response
-      run = ComponentRun.new(@limits, @config, @client, time_limit)
+      run = ComponentRun.new(@limits, @config, @client, time_limit, memory_budget)
       begin
         instance = @linker.instantiate(run.store, @component)
         if instance.func?(SERVICE)

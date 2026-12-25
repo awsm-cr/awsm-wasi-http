@@ -22,7 +22,11 @@ module Awsm::WASI::HTTP
 
     # Longest time that each of the two instances may exist, including the time
     # it takes to send a body it produces. nil allows any.
-    property time_limit : Time::Span?
+    property time_limit : Time::Span? = ComponentRun::TIME_LIMIT
+
+    # Memory that all instances may take together, like that of
+    # `ComponentHandler#memory_budget`.
+    property memory_budget : Runtime::MemoryBudget? = ComponentRun.memory_budget
 
     # Takes the same as `ComponentHandler.new`.
     def initialize(@linker : Component::Linker, @component : Component::CompiledComponent,
@@ -76,7 +80,7 @@ module Awsm::WASI::HTTP
     # Calls one of the functions with what the block returns, and returns the
     # value of its `ok`.
     private def run(name : String, answered : Latch, & : Host -> Component::Resource) : Component::Value
-      run = ComponentRun.new(@limits, @config, @client, time_limit)
+      run = ComponentRun.new(@limits, @config, @client, time_limit, memory_budget)
       begin
         instance = @linker.instantiate(run.store, @component)
         raise Component::LinkError.new("component does not export wasi:http/filter-handler") unless instance.func?(name)

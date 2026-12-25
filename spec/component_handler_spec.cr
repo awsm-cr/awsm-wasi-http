@@ -60,4 +60,44 @@ describe H::ComponentHandler do
   it "needs a component that handles requests" do
     expect_raises(Awsm::Component::LinkError, "does not export wasi:http/handler") { handler(load_component("(component)")).call(get("http://a.test/")) }
   end
+
+  it "has limits of time and memory unless told otherwise" do
+    handler = handler(SERVICE)
+    handler.time_limit.should eq 30.seconds
+    handler.memory_budget.not_nil!.maximum.should eq 2_u64 << 30
+    handler.time_limit = nil
+    handler.memory_budget = nil
+    http_error(:request_denied) { handler.call(get("http://93.184.216.34/")) }
+  end
+
+  it "bounds the memory of all requests together" do
+    handler = handler(PROXY)
+    handler.time_limit = 1.second
+    # Enough for one instance, whose memory has 64 KiB, but not for two.
+    handler.memory_budget = budget = Awsm::Runtime::MemoryBudget.new(500_u64 << 10)
+    ended = Channel(Exception?).new
+    # The first one may end before the second begins if the machine is busy.
+    refused = 10.times.any? do
+      spawn do
+        handler.call(get("http://a.test/", "SPIN"))
+        ended.send(nil)
+      rescue ex
+        ended.send(ex)
+      end
+      while budget.used < 100_000
+        sleep 1.millisecond
+      end
+      problem = begin
+        handler.call(get("http://a.test/")).close
+        nil
+      rescue error
+        error
+      end
+      ended.receive.should be_a(Awsm::Runtime::Interrupted)
+      problem.try(&.message).to_s.includes?("budget")
+    end
+    refused.should be_true
+    # What ended makes room again.
+    handler.call(get("http://a.test/")).close
+  end
 end

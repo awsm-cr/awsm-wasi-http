@@ -27,6 +27,13 @@ module Awsm::WASI::HTTP
     property head_timeout : Time::Span = 10.seconds
     property idle_timeout : Time::Span = 60.seconds
 
+    # Bytes per second that a client must send and receive at least. Slower ones
+    # may keep the server waiting for `#idle_timeout` altogether, in each
+    # direction, before their connection is closed. So a client that sends a byte
+    # now and then cannot occupy a connection for long. Only time spent waiting
+    # for the client counts. nil allows any rate.
+    property minimum_rate : Int32? = 240
+
     def initialize(@listener : VSock::TCP::Server, @max_connections : Int32 = 256, &@block : Request -> Response)
       @slots = Channel(Nil).new(@max_connections)
       @closed = Atomic(Bool).new(false)
@@ -72,7 +79,7 @@ module Awsm::WASI::HTTP
     end
 
     private def serve(socket : VSock::TCP::Socket) : Nil
-      io = DeadlineIO.new(socket, idle_timeout)
+      io = DeadlineIO.new(socket, idle_timeout, minimum_rate)
       io.deadline = Time.instant + head_timeout
       begin
         head = Wire.read_request_head(io) || return

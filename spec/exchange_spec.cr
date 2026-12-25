@@ -467,4 +467,57 @@ describe H::Server do
     socket.gets_to_end.should eq ""
     (Time.instant - started).should be < 1.second
   end
+
+  it "drops clients that send or receive too slowly" do
+    world = World.new
+    outcomes = Channel(H::Error?).new
+    server = world.serve do |request|
+      request.body.read_all
+      outcomes.send(nil)
+      H::Response.new
+    rescue ex : H::Error
+      outcomes.send(ex)
+      H::Response.new
+    end
+    server.minimum_rate.should eq 240
+    # Every byte comes in time, but earns next to nothing.
+    server.idle_timeout = 200.milliseconds
+    server.minimum_rate = 1_000_000
+    socket = world.memory.socket.new(PUBLIC, 80)
+    socket << "POST / HTTP/1.1\r\nHost: a.test\r\nContent-Length: 100000\r\n\r\n"
+    spawn do
+      loop do
+        socket << "a"
+        socket.flush
+        sleep 5.milliseconds
+      end
+    rescue IO::Error
+    end
+    outcomes.receive.should be_a(H::Error)
+    socket.close
+
+    # Somebody who reads as slowly does not get everything.
+    server = H::Server.new(world.memory.server.new(PUBLIC, 81)) { |_| H::Response.new(200, body: H::Body.of("a" * 10_000_000)) }
+    server.idle_timeout = 200.milliseconds
+    server.minimum_rate = 1_000_000_000
+    spawn { server.listen }
+    socket = world.memory.socket.new(PUBLIC, 81)
+    socket << "GET / HTTP/1.1\r\nHost: a.test\r\n\r\n"
+    socket.flush
+    received = 0
+    buffer = Bytes.new(1000)
+    while (count = (socket.read(buffer) rescue 0)) > 0
+      received += count
+      sleep 1.millisecond
+    end
+    received.should be < 10_000_000
+  end
+
+  it "serves fast clients for longer than a slow one may keep it waiting" do
+    world = World.new
+    server = world.serve { |request| H::Response.new(200, body: request.body) }
+    server.idle_timeout = 5.seconds
+    content = "a" * 3_000_000
+    text(world.client.send(get("http://a.test/", "POST", body: H::Body.of(content)))).size.should eq content.size
+  end
 end

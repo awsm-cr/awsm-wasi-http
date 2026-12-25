@@ -55,7 +55,7 @@ end
 
 - `WasiHTTP.link(linker)` defines `wasi:http` 0.2 and 0.3 for components, next to the rest of WASI from [`awsm-wasi`](https://github.com/awsm-cr/awsm-wasi).
 - A component may only send requests if its store has an `Access` with a client: `store.attach(WasiHTTP::Access.new(client))`. All others are denied.
-- `ComponentHandler` answers requests with a component of the `wasi:http/service` (0.3) or `wasi:http/proxy` (0.2) world, giving each request an instance of its own. Its `time_limit` stops components that take too long.
+- `ComponentHandler` answers requests with a component of the `wasi:http/service` (0.3) or `wasi:http/proxy` (0.2) world, giving each request an instance of its own. Its `time_limit` stops components after 30 seconds, and its `memory_budget` lets the instances of all requests take 2 GiB together. Set them to other values, or to nil for no limit.
 - `ComponentFilter` lets a component of the `wasi:http/filter` world (0.3), which WASI marks as unstable, change requests on their way to a handler, and its responses.
 
 `Awsm::Engine` in [`awsm`](https://github.com/awsm-cr/awsm) puts this together, and `awsm serve` of [`awsm-cli`](https://github.com/awsm-cr/awsm-cli) serves a component from the command line.
@@ -66,7 +66,7 @@ end
 - A host name is resolved once. Addresses that are not globally reachable are dropped unless `allow_private_networks` is set, and the connection goes to exactly an address that passed, so a second DNS answer cannot redirect it.
 - Only ports 80 and 443 are permitted unless `allowed_ports` says otherwise.
 - Redirects are never followed; the guest sees them.
-- Sizes, connection counts and every wait are bounded. A guest can shorten the timeouts but not extend them.
+- Sizes, connection counts and every wait are bounded. `Server` drops clients that send or receive less than `minimum_rate` for too long. A guest can shorten the timeouts but not extend them.
 
 ## Protocol
 

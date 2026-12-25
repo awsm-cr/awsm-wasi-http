@@ -4,6 +4,14 @@ module Awsm::WASI::HTTP
   # :nodoc:
   # What the instance that handles one message runs in.
   class ComponentRun
+    # Longest time that an instance may exist, unless somebody decides otherwise.
+    TIME_LIMIT = 30.seconds
+
+    # What all instances may take, unless somebody decides otherwise.
+    def self.memory_budget : Runtime::MemoryBudget
+      Runtime::MemoryBudget.new(2_u64 << 30)
+    end
+
     getter store : Component::Store
     getter host : Host
 
@@ -11,8 +19,8 @@ module Awsm::WASI::HTTP
     @spare : Atomic(Bool)
 
     # The instance is stopped after *time_limit*, whatever it does.
-    def initialize(limits : Runtime::ExecutionLimits, config : Config, client : Client?, time_limit : Time::Span?)
-      @store = Component::Store.new(limits, thread_context: config.thread_context)
+    def initialize(limits : Runtime::ExecutionLimits, config : Config, client : Client?, time_limit : Time::Span?, memory_budget : Runtime::MemoryBudget? = nil)
+      @store = Component::Store.new(limits, memory_budget, thread_context: config.thread_context)
       @host = @store.attach(Host.new(config))
       @store.attach(Access.new(client))
       @finished = Atomic(Bool).new(false)

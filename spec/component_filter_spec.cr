@@ -80,4 +80,12 @@ describe H::ComponentRun do
     passed_on.send(nil)
     eventually { busy.store.locked_down? }
   end
+
+  it "has limits of time and memory unless told otherwise" do
+    filter = H::ComponentFilter.new(LINKER, load_component("(component)"))
+    filter.time_limit.should eq 30.seconds
+    filter.memory_budget.not_nil!.maximum.should eq 2_u64 << 30
+    filter.memory_budget = Awsm::Runtime::MemoryBudget.new(0_u64)
+    expect_raises(Awsm::Component::LinkError) { filter.call(get("http://a.test/")) { |_| H::Response.new } }
+  end
 end
