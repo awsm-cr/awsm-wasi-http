@@ -5,7 +5,7 @@ private def run_snippets(directory : String) : Array({String, String})
   root = File.expand_path("..", __DIR__)
   path = {File.join(root, "lib"), File.join(root, "src"), ENV["CRYSTAL_PATH"]? || `crystal env CRYSTAL_PATH`.strip}.join(':')
   File.read(File.join(root, "README.md")).scan(/^```crystal\n(.*?)^```/m).map_with_index do |snippet, index|
-    source = File.join(directory, "snippet#{index}.cr")
+    source = File.join(directory, "#{File.basename(directory)}-#{index}.cr")
     File.write(source, snippet[1])
     output, error = IO::Memory.new, IO::Memory.new
     status = Process.run("crystal", ["run", "--no-color", source], chdir: directory, env: {"CRYSTAL_PATH" => path}, output: output, error: error)
