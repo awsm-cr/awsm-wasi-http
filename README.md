@@ -1,7 +1,7 @@
 # awsm-wasi-http
 
 > [!NOTE]
-> The request policy and the sandbox have not been audited.
+> The request policy and the sandbox have not had an independent audit. See [SECURITY.md](https://github.com/awsm-cr/awsm/blob/main/SECURITY.md).
 
 [![CI](https://github.com/awsm-cr/awsm-wasi-http/actions/workflows/ci.yml/badge.svg)](https://github.com/awsm-cr/awsm-wasi-http/actions/workflows/ci.yml)
 
