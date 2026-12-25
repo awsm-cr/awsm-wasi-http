@@ -12,7 +12,7 @@ module Awsm::WASI::HTTP
 
     # The instance is stopped after *time_limit*, whatever it does.
     def initialize(limits : Runtime::ExecutionLimits, config : Config, client : Client?, time_limit : Time::Span?)
-      @store = Component::Store.new(limits)
+      @store = Component::Store.new(limits, thread_context: config.thread_context)
       @host = @store.attach(Host.new(config))
       @store.attach(Access.new(client))
       @finished = Atomic(Bool).new(false)
