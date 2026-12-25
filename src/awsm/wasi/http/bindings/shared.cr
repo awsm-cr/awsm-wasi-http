@@ -2,9 +2,9 @@ require "../access"
 require "./codec"
 
 module Awsm::WASI::HTTP
+  # :nodoc:
   # The functions of `wasi:http/types` that only differ in names between
   # versions. *getter* precedes the names of functions that read something.
-  # :nodoc:
   module SharedFunctions
     extend self
 

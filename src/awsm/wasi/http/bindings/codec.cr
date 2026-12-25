@@ -2,8 +2,8 @@ require "../error"
 require "../message"
 
 module Awsm::WASI::HTTP
-  # How `wasi:http/types` represents values, in all versions.
   # :nodoc:
+  # How `wasi:http/types` represents values, in all versions.
   module Codec
     extend self
 

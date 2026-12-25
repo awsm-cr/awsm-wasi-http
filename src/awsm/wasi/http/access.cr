@@ -13,8 +13,8 @@ module Awsm::WASI::HTTP
     def initialize(@client : Client? = nil)
     end
 
-    # Sends a request and waits for the response head. Raises `Error`.
     # :nodoc:
+    # Sends a request and waits for the response head. Raises `Error`.
     def send(request : Request) : Response
       if client = @client
         return client.send(request)
@@ -25,14 +25,14 @@ module Awsm::WASI::HTTP
       raise error
     end
 
-    # The access that a call from a guest comes with.
     # :nodoc:
+    # The access that a call from a guest comes with.
     def self.of(store : Component::Store) : Access
       store.data?(Access) || new
     end
 
-    # A body for a message with *headers*, to be filled by a guest.
     # :nodoc:
+    # A body for a message with *headers*, to be filled by a guest.
     def outgoing_body(headers : Fields) : Body
       declared = begin
         headers.content_length

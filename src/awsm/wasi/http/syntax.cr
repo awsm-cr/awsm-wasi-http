@@ -1,6 +1,6 @@
 module Awsm::WASI::HTTP
-  # Character classes of RFC 9110 and RFC 3986.
   # :nodoc:
+  # Character classes of RFC 9110 and RFC 3986.
   module Syntax
     extend self
 

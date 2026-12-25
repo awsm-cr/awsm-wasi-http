@@ -1,9 +1,9 @@
 require "../body"
 
 module Awsm::WASI::HTTP
+  # :nodoc:
   # Reads a body as a stream. The failure of the body is the cause of the
   # `SystemError` that reading raises.
-  # :nodoc:
   class BodyInput < Streams::Input
     def initialize(@body : Body)
     end
@@ -27,8 +27,8 @@ module Awsm::WASI::HTTP
     end
   end
 
-  # Writes a body as a stream.
   # :nodoc:
+  # Writes a body as a stream.
   class BodyOutput < Streams::Output
     def initialize(@body : Body)
     end

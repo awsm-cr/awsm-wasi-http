@@ -4,8 +4,8 @@ require "http/content"
 require "./message"
 
 module Awsm::WASI::HTTP
-  # HTTP/1.1 messages on a connection.
   # :nodoc:
+  # HTTP/1.1 messages on a connection.
   module Wire
     extend self
 

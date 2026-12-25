@@ -2,8 +2,8 @@ require "../bindings/body_streams"
 require "../message"
 
 module Awsm::WASI::HTTP::Preview2
-  # A request or response whose body can be taken once.
   # :nodoc:
+  # A request or response whose body can be taken once.
   class Message(T)
     getter content : T
     @body_taken = false
@@ -29,8 +29,8 @@ module Awsm::WASI::HTTP::Preview2
     end
   end
 
-  # Remembers whether the stream of a body, which is its child, still exists.
   # :nodoc:
+  # Remembers whether the stream of a body, which is its child, still exists.
   module StreamOwner
     @streamed = false
     @streaming = false

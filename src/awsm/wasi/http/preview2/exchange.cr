@@ -1,8 +1,8 @@
 require "../message"
 
 module Awsm::WASI::HTTP::Preview2
-  # A result that a guest waits for and takes once.
   # :nodoc:
+  # A result that a guest waits for and takes once.
   abstract class Future(T)
     getter task : Task(T)
     @claimed = false
@@ -48,8 +48,8 @@ module Awsm::WASI::HTTP::Preview2
     end
   end
 
-  # Where a component puts its response.
   # :nodoc:
+  # Where a component puts its response.
   class ResponseOutparam
     @outcome : Response | Exception | Nil
 

@@ -1,7 +1,7 @@
 module Awsm::WASI::HTTP
+  # :nodoc:
   # A socket whose reads and writes give up in time: each after *idle*, and
   # reads no later than *deadline* while it is set.
-  # :nodoc:
   class DeadlineIO < ::IO
     property deadline : Time::Instant?
     property idle : Time::Span

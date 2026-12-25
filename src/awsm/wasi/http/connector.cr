@@ -3,8 +3,8 @@ require "./deadline_io"
 require "./policy"
 
 module Awsm::WASI::HTTP
-  # Opens connections to permitted targets.
   # :nodoc:
+  # Opens connections to permitted targets.
   class Connector
     # An open connection. *raw* carries deadlines, also when *io* is encrypted.
     record Connection, io : ::IO, raw : DeadlineIO, tls : Bool do

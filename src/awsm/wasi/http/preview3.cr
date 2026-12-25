@@ -2,8 +2,8 @@ require "./bindings/body_streams"
 require "./bindings/shared"
 
 module Awsm::WASI::HTTP
-  # `wasi:http` 0.3.
   # :nodoc:
+  # `wasi:http` 0.3.
   module Preview3
     extend self
 

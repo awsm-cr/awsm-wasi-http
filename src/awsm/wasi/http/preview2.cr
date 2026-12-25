@@ -4,8 +4,8 @@ require "./preview2/messages"
 require "./preview2/exchange"
 
 module Awsm::WASI::HTTP
-  # `wasi:http` 0.2.
   # :nodoc:
+  # `wasi:http` 0.2.
   module Preview2
     extend self
 
