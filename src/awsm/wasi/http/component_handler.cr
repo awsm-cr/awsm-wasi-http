@@ -17,7 +17,9 @@ module Awsm::WASI::HTTP
     property grace_period : Time::Span = 5.seconds
 
     # Longest time that a request may take from its arrival to the end of its
-    # response, after which the component is stopped. nil allows any.
+    # response, after which the component is stopped. nil allows any. It takes
+    # effect when the component waits or calls the host; only an instruction limit
+    # stops one that does neither.
     property time_limit : Time::Span?
 
     # *linker* must define what the component imports. *config* applies to all

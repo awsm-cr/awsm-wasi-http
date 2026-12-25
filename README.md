@@ -1,11 +1,11 @@
 # awsm-wasi-http
 
-> [!WARNING]
-> **Experimental.** It is new, unaudited, and **not** yet reachable from a guest component. Do not rely on its request policy as a security boundary yet.
+> [!NOTE]
+> The request policy and the sandbox have not been audited.
 
 [![CI](https://github.com/awsm-cr/awsm-wasi-http/actions/workflows/ci.yml/badge.svg)](https://github.com/awsm-cr/awsm-wasi-http/actions/workflows/ci.yml)
 
-The host side of `wasi:http` for WebAssembly components: messages with streamed bodies, a client that enforces a request policy, and an HTTP/1.1 server. The WIT interfaces are not registered with a component linker yet; that needs host functions in [`awsm-component-runtime`](https://github.com/awsm-cr/awsm-component-runtime).
+`wasi:http` 0.2 and 0.3 for WebAssembly components: messages with streamed bodies, a client that enforces a request policy, and an HTTP/1.1 server that components can answer requests for.
 
 ## Installation
 
@@ -51,6 +51,14 @@ rescue error : WasiHTTP::Error
 end
 ```
 
+### With components
+
+- `WasiHTTP.link(linker)` defines `wasi:http` 0.2 and 0.3 for components, next to the rest of WASI from [`awsm-wasi`](https://github.com/awsm-cr/awsm-wasi).
+- A component may only send requests if its store has an `Access` with a client: `store.attach(WasiHTTP::Access.new(client))`. All others are denied.
+- `ComponentHandler` answers requests with a component of the `wasi:http/service` (0.3) or `wasi:http/proxy` (0.2) world, giving each request an instance of its own. For components you do not trust, set its `time_limit` and also `max_instructions` in `ExecutionLimits`: the time limit does not stop a component that only computes.
+
+`Awsm::Engine` in [`awsm`](https://github.com/awsm-cr/awsm) puts this together, and `awsm serve` of [`awsm-cli`](https://github.com/awsm-cr/awsm-cli) serves a component from the command line.
+
 ## Policy
 
 - A new `Policy` permits no request. `allowed_hosts` takes names, `*.domain`, IP addresses and ranges, or `*`; `denied_hosts` takes precedence.
@@ -73,6 +81,8 @@ crystal spec
 crystal spec -Dmt
 crystal tool format --check
 ```
+
+[`awsm-cli`](https://github.com/awsm-cr/awsm-cli#conformance) tests this shard with the official wasi-testsuite and the guest programs of wasmtime.
 
 ## License
 
