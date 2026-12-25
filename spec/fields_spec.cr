@@ -70,9 +70,21 @@ describe H::Fields do
     H::Fields.new.content_length.should be_nil
     H::Fields.from_list([{"Content-Length", "12".to_slice}]).content_length.should eq 12
     {"", "+1", "-1", "1 ", "1,1", "0x1", "99999999999999999999"}.each do |text|
-      field_error(:invalid_syntax) { H::Fields.from_list([{"content-length", text.to_slice}]).content_length }
+      field_error(:invalid_syntax) { H::Fields.from_list([{"content-length", text.to_slice}]) }
     end
-    twice = H::Fields.from_list([{"content-length", "1".to_slice}, {"content-length", "1".to_slice}])
-    field_error(:invalid_syntax) { twice.content_length }
+    fields = H::Fields.new
+    fields.append("content-length", "1".to_slice)
+    field_error(:invalid_syntax) { fields.append("Content-Length", "1".to_slice) }
+    field_error(:invalid_syntax) { fields.set("content-length", ["1".to_slice, "2".to_slice]) }
+    fields.set("content-length", ["2".to_slice])
+    fields.content_length.should eq 2
+    fields.set("content-length", [] of Bytes)
+    fields.content_length.should be_nil
+  end
+
+  it "keeps the lengths of a received message as they are" do
+    fields = H::Fields.received(::HTTP::Headers{"Content-Length" => ["1", "2"]})
+    fields.clone.get("content-length").should eq ["1".to_slice, "2".to_slice]
+    field_error(:invalid_syntax) { fields.content_length }
   end
 end

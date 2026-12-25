@@ -12,6 +12,10 @@ module Awsm::WASI::HTTP
   # response = client.send(request)
   # response.body.read_all
   # ```
+  #
+  # A subclass can override `#send` to answer the requests of components itself,
+  # after `#check` let them pass. It has to read or close the body and finish the
+  # transmission of each request, or raise `Error`.
   class Client
     getter policy : Policy
 

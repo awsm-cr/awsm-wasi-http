@@ -13,6 +13,9 @@ module Awsm::WASI::HTTP
     # Interim responses tolerated before the final one.
     MAX_INTERIM = 8
 
+    # What responses start with.
+    private VERSION = "HTTP/1."
+
     def write_request_head(io : ::IO, request : Request, authority : String) : Nil
       path = request.path_with_query || "/"
       path = "/#{path}" if path.starts_with?('?')
@@ -107,6 +110,7 @@ module Awsm::WASI::HTTP
     # The status line and fields are read here rather than with
     # `HTTP::Client::Response.from_io?`, which does not tell why it refused them.
     private def parse(io : ::IO, method : String) : ::HTTP::Client::Response
+      raise Error.new(:protocol_error) unless version?(io.peek)
       line = io.gets(4096, chomp: true) || raise Error.new(:connection_terminated)
       match = line.match(/\A(HTTP\/1\.[01]) ([1-9][0-9]{2})(?: |\z)/) || raise Error.new(:protocol_error)
       status = ::HTTP::Status.new(match[2].to_i)
@@ -126,6 +130,14 @@ module Awsm::WASI::HTTP
     rescue ex
       # The standard library raises plain exceptions for malformed messages.
       raise Error.new(:protocol_error, cause: ex)
+    end
+
+    # Whether what is there of a response can become one. A server that speaks
+    # something else, like HTTP/2, may never end the first line.
+    private def version?(start : Bytes?) : Bool
+      return true unless start
+      size = Math.min(start.size, VERSION.bytesize)
+      start[0, size] == VERSION.to_slice[0, size]
     end
 
     private def decodable(io : ::IO, content : ::IO?) : ::IO?

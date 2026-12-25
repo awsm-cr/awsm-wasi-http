@@ -6,7 +6,8 @@ module Awsm::WASI::HTTP
   # Headers or trailers: an ordered list of names and byte values.
   #
   # Names compare without case and keep that of their first use. Every change is checked for
-  # syntax, forbidden names and size, and raises `FieldError`.
+  # syntax, forbidden names and size, and raises `FieldError`. There can only be one
+  # `content-length`, except in received messages.
   class Fields
     # Names the host controls, since they decide where a message goes, where it
     # ends, or concern a single connection.
@@ -39,7 +40,7 @@ module Awsm::WASI::HTTP
       fields = new
       headers.each do |name, values|
         next if FORBIDDEN.includes?(name.downcase)
-        values.each { |value| fields.append(name, value.to_slice) }
+        values.each { |value| fields.add(name, value.to_slice) }
       end
       fields.freeze
     end
@@ -52,7 +53,9 @@ module Awsm::WASI::HTTP
 
     # A mutable copy.
     def clone : Fields
-      Fields.from_list(@entries)
+      copy = Fields.new
+      each { |name, value| copy.add(name, value) }
+      copy
     end
 
     def get(name : String) : Array(Bytes)
@@ -67,11 +70,20 @@ module Awsm::WASI::HTTP
     def set(name : String, values : Array(Bytes)) : Nil
       check(name)
       raise FieldError.new(:invalid_syntax) unless values.all? { |value| Syntax.field_value?(value) }
+      check_length(values) if length?(name)
       entries = @entries.reject { |entry| same?(entry, name) }
       replace(entries.concat(values.map { |value| {name, value.dup} }))
     end
 
     def append(name : String, value : Bytes) : Nil
+      check(name)
+      check_length(get(name) << value) if length?(name)
+      add(name, value)
+    end
+
+    # Like `#append`, also if this makes the length of the content unclear. That
+    # was up to whoever sent the message, and rules out sending it on.
+    protected def add(name : String, value : Bytes) : Nil
       check(name)
       raise FieldError.new(:invalid_syntax) unless Syntax.field_value?(value)
       size = @bytes + size_of(name, value)
@@ -104,7 +116,14 @@ module Awsm::WASI::HTTP
     # The declared `content-length`. Raises `FieldError` unless it is absent or
     # one plain number.
     def content_length : UInt64?
-      values = get("content-length")
+      check_length(get("content-length"))
+    end
+
+    private def length?(name : String) : Bool
+      name.compare("content-length", case_insensitive: true) == 0
+    end
+
+    private def check_length(values : Array(Bytes)) : UInt64?
       return nil if values.empty?
       text = String.new(values[0])
       plain = values.size == 1 && !text.empty? && text.each_char.all?(&.ascii_number?)

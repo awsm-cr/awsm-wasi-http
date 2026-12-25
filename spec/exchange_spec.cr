@@ -111,6 +111,31 @@ private def fields(*entries : {String, String}) : H::Fields
   H::Fields.from_list(entries.map { |name, value| {name, value.to_slice} }.to_a)
 end
 
+# Answers without a network.
+private class Stub < H::Client
+  def send(request : H::Request) : H::Response
+    raise H::Error.new(:destination_not_found) if request.path_with_query == "/none"
+    H::Response.new(200, body: H::Body.of(request.body.read_all)).tap { request.transmission.finish }
+  end
+end
+
+describe H::Access do
+  it "asks a client that answers itself, after its policy" do
+    access = H::Access.new(Stub.new(H::Policy.new(["a.test"]), VSock::TCP.memory))
+    request = get("http://a.test/", "POST", body: H::Body.of("ping"))
+    text(access.send(request)).should eq "ping"
+    request.transmission.wait.should be_nil
+
+    {"http://a.test/none" => H::ErrorKind::DestinationNotFound, "http://b.test/" => H::ErrorKind::RequestDenied}.each do |url, kind|
+      request = get(url, "POST", body: H::Body.of("ping"))
+      http_error(kind) { access.send(request) }
+      request.transmission.wait.try(&.kind).should eq kind
+      request.body.write_ready?.should be_true
+      request.body.room.should eq 0
+    end
+  end
+end
+
 describe H::Client do
   it "exchanges messages with a server, streaming both ways" do
     world = World.new
@@ -176,7 +201,8 @@ describe H::Client do
     http_error(:connection_refused) { World.new.client.send(get("http://a.test/")) }
     http_error(:request_denied) { World.new.client.send(get("http://example.com/")) }
     http_error(:request_body_size) { World.new.client.send(get("http://a.test/", headers: fields({"content-length", "5"}))) }
-    http_error(:internal_error) { World.new.client.send(get("http://a.test/", headers: fields({"content-length", "x"}))) }
+    received = H::Fields.received(::HTTP::Headers{"Content-Length" => ["1", "2"]})
+    http_error(:internal_error) { World.new.client.send(get("http://a.test/", headers: received)) }
   end
 
   it "checks requests without sending them" do
@@ -190,6 +216,18 @@ describe H::Client do
     world = World.new
     world.answer("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n0\r\nno colon\r\n\r\n")
     http_error(:protocol_error) { text(world.client.send(get("http://a.test/"))) }
+  end
+
+  it "recognizes a server that speaks another protocol by its first bytes" do
+    world = World.new
+    world.answer("\0\0\0\x04\0\0\0\0\0", hold: true)
+    started = Time.instant
+    http_error(:protocol_error) { world.client.send(get("http://a.test/")) }
+    (Time.instant - started).should be < 2.seconds
+
+    world = World.new
+    world.answer("H", "TTP/1", ".1 200 OK\r\nContent-Length: 1\r\n\r\na")
+    text(world.client.send(get("http://a.test/"))).should eq "a"
   end
 
   it "refuses responses whose end is ambiguous" do

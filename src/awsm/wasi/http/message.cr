@@ -31,8 +31,8 @@ module Awsm::WASI::HTTP
       @error
     end
 
-    # :nodoc:
-    # Only the first outcome counts.
+    # Reports the outcome, for which whoever made the message may be waiting. Only
+    # the first one counts.
     def finish(error : Error? = nil) : Nil
       return unless @outcome.compare_and_set(0, 1)[1]
       @error = error

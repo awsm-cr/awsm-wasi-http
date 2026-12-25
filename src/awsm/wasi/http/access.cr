@@ -18,6 +18,9 @@ module Awsm::WASI::HTTP
     def send(request : Request) : Response
       check(request)
       @client.as(Client).send(request)
+    rescue ex : Error
+      request.refuse(ex)
+      raise ex
     end
 
     # :nodoc:
