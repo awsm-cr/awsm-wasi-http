@@ -50,9 +50,12 @@ module Awsm::WASI::HTTP
     end
 
     private def serve(instance : Component::Instance, run : ComponentRun, request : Request) : Response
-      result = instance.call(SERVICE, Preview3::REQUEST.own(run.host, request)).as(Component::Values::Result)
-      raise Codec.to_error(result.payload.as(Component::Value)) if result.error?
-      response = Preview3::RESPONSE.take(result.payload.as(Component::Value))
+      returned = instance.call(SERVICE, Preview3::REQUEST.own(run.host, request))
+      response = Component.interpret(SERVICE) do
+        result = returned.as(Component::Values::Result)
+        raise Codec.to_error(result.payload.as(Component::Value)) if result.error?
+        Preview3::RESPONSE.take(result.payload.as(Component::Value))
+      end
       run.finish_after(response.transmission, grace_period)
       response
     end

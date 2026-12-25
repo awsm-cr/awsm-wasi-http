@@ -39,9 +39,11 @@ module Awsm::WASI::HTTP
     def call(request : Request, & : Request -> Response) : Response
       answered = Latch.new
       action = run(REQUEST, answered) { |host| Preview3::REQUEST.own(host, request) }
-      variant = action.as(Component::Values::Variant)
-      message = variant.payload.as(Component::Value)
-      if variant.name == "respond"
+      name, message = Component.interpret(REQUEST) do
+        variant = action.as(Component::Values::Variant)
+        {variant.name, variant.payload.as(Component::Value)}
+      end
+      if name == "respond"
         response = Preview3::RESPONSE.take(message)
       else
         forwarded = Preview3::REQUEST.take(message)
@@ -78,9 +80,11 @@ module Awsm::WASI::HTTP
       begin
         instance = @linker.instantiate(run.store, @component)
         raise Component::LinkError.new("component does not export wasi:http/filter-handler") unless instance.func?(name)
-        result = instance.call(name, yield run.host).as(Component::Values::Result)
-        payload = result.payload.as(Component::Value)
-        raise Codec.to_error(payload) if result.error?
+        returned = instance.call(name, yield run.host)
+        payload = Component.interpret(name) do
+          result = returned.as(Component::Values::Result)
+          result.payload.as(Component::Value).tap { |value| raise Codec.to_error(value) if result.error? }
+        end
         run.finish_when_idle(answered, grace_period)
         payload
       rescue ex
