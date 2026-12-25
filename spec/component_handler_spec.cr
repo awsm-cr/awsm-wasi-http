@@ -67,6 +67,16 @@ describe H::ComponentHandler do
     (Time.instant - started).should be < 2.seconds
   end
 
+  it "stops a component that only computes, and frees the processor" do
+    spinning = handler(PROXY)
+    spinning.time_limit = 20.milliseconds
+    expect_raises(Awsm::Runtime::Interrupted) { spinning.call(get("http://a.test/", "SPIN")) }
+    before = Process.times
+    sleep 200.milliseconds
+    after = Process.times
+    (after.utime + after.stime - before.utime - before.stime).should be < 0.1
+  end
+
   it "needs a component that handles requests" do
     expect_raises(Component::LinkError, "does not export wasi:http/handler") { handler(load("(component)")).call(get("http://a.test/")) }
   end

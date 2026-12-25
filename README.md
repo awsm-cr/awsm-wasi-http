@@ -55,7 +55,7 @@ end
 
 - `WasiHTTP.link(linker)` defines `wasi:http` 0.2 and 0.3 for components, next to the rest of WASI from [`awsm-wasi`](https://github.com/awsm-cr/awsm-wasi).
 - A component may only send requests if its store has an `Access` with a client: `store.attach(WasiHTTP::Access.new(client))`. All others are denied.
-- `ComponentHandler` answers requests with a component of the `wasi:http/service` (0.3) or `wasi:http/proxy` (0.2) world, giving each request an instance of its own. For components you do not trust, set its `time_limit` and also `max_instructions` in `ExecutionLimits`: the time limit does not stop a component that only computes.
+- `ComponentHandler` answers requests with a component of the `wasi:http/service` (0.3) or `wasi:http/proxy` (0.2) world, giving each request an instance of its own. Its `time_limit` stops components that take too long.
 
 `Awsm::Engine` in [`awsm`](https://github.com/awsm-cr/awsm) puts this together, and `awsm serve` of [`awsm-cli`](https://github.com/awsm-cr/awsm-cli) serves a component from the command line.
 

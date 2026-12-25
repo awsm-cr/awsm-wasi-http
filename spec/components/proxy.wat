@@ -1,5 +1,5 @@
-;; Answers every request with status 202, unless its method is not GET: then it
-;; returns without an answer for HEAD and traps for anything else.
+;; Answers GET with status 202. Returns without an answer for HEAD, traps for POST,
+;; and never ends for methods of the client's own.
 (component
   (import "wasi:http/types@0.2.0" (instance $types
     (type $method' (variant (case "get") (case "head") (case "post") (case "other" string)))
@@ -38,7 +38,8 @@
       (local $reply i32)
       (call $method (local.get $request) (i32.const 0))
       (if (i32.eq (i32.load8_u (i32.const 0)) (i32.const 1)) (then return))
-      (if (i32.load8_u (i32.const 0)) (then unreachable))
+      (if (i32.eq (i32.load8_u (i32.const 0)) (i32.const 2)) (then unreachable))
+      (if (i32.load8_u (i32.const 0)) (then (loop br 0)))
       (local.set $reply (call $response (call $fields)))
       (drop (call $status (local.get $reply) (i32.const 202)))
       (call $set (local.get $outparam) (i32.const 0) (local.get $reply) (i32.const 0) (i32.const 0) (i32.const 0))))

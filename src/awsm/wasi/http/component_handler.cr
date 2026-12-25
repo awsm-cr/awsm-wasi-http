@@ -17,9 +17,8 @@ module Awsm::WASI::HTTP
     property grace_period : Time::Span = 5.seconds
 
     # Longest time that a request may take from its arrival to the end of its
-    # response, after which the component is stopped. nil allows any. It takes
-    # effect when the component waits or calls the host; only an instruction limit
-    # stops one that does neither.
+    # response, after which the component is stopped, whatever it does. nil allows
+    # any.
     property time_limit : Time::Span?
 
     # *linker* must define what the component imports. *config* applies to all
@@ -78,7 +77,9 @@ module Awsm::WASI::HTTP
           Pollable.wait([@end, deadline] of Pollable)
           next if @end.ready?
           Server::Log.warn { "component stopped: it took longer than #{limit}" }
-          # Closes the host last, whose resources a running component uses.
+          # A component gives way at these only. Closes the host last, whose
+          # resources a running component uses.
+          @store.core.interrupt
           @host.stop
           @store.close
           finish
