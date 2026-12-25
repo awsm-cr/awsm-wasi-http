@@ -34,7 +34,7 @@ module Awsm::WASI::HTTP
         definition = Bindings::Definition.new(interface)
         definition.resource("input-stream", IOResources::INPUT_STREAM)
         definition.resource("output-stream", IOResources::OUTPUT_STREAM)
-        definition.resource("error", IOResources::ERROR)
+        definition.resource("io-error", IOResources::ERROR)
         definition.resource("pollable", IOResources::POLLABLE)
         definition.func("http-error-code") do |call|
           V.option(IOResources::ERROR.get(call[0]).as?(Error).try { |error| Codec.error(error) })
@@ -100,7 +100,7 @@ module Awsm::WASI::HTTP
 
       definition.resource("future-trailers", FUTURE_TRAILERS)
       definition.func("[method]future-trailers.subscribe") do |call|
-        IOResources::POLLABLE.own(call.host, FUTURE_TRAILERS.get(call[0]).task.as(Pollable))
+        WASI::Preview2.subscribe(call.host, FUTURE_TRAILERS.get(call[0]).task, FUTURE_TRAILERS.handle(call[0]))
       end
       definition.func("[method]future-trailers.get") do |call|
         host = call.host
@@ -124,6 +124,12 @@ module Awsm::WASI::HTTP
 
     private def exchange(definition) : Nil
       definition.resource("response-outparam", OUTPARAM)
+      definition.func("[method]response-outparam.send-informational") do |call|
+        OUTPARAM.get(call[0]).inform(call[1].as(UInt16).to_i, FIELDS.take(call[2]))
+        V.ok
+      rescue ex : Error
+        V.error(Codec.error(ex))
+      end
       definition.func("[static]response-outparam.set") do |call|
         result = call[1].as(Component::Values::Result)
         payload = result.payload.as(Value)
@@ -133,7 +139,7 @@ module Awsm::WASI::HTTP
 
       definition.resource("future-incoming-response", FUTURE_RESPONSE)
       definition.func("[method]future-incoming-response.subscribe") do |call|
-        IOResources::POLLABLE.own(call.host, FUTURE_RESPONSE.get(call[0]).task.as(Pollable))
+        WASI::Preview2.subscribe(call.host, FUTURE_RESPONSE.get(call[0]).task, FUTURE_RESPONSE.handle(call[0]))
       end
       definition.func("[method]future-incoming-response.get") do |call|
         host = call.host
@@ -151,7 +157,10 @@ module Awsm::WASI::HTTP
           request.timeouts = OPTIONS.take(options).timeouts
         end
         access = Access.of(call.store)
+        access.check(request)
         V.ok(FUTURE_RESPONSE.own(call.host, FutureResponse.new { access.send(request) }))
+      rescue ex : Error
+        V.error(Codec.error(ex))
       end
     end
 

@@ -1,5 +1,7 @@
 require "./bindings/body_streams"
 require "./bindings/shared"
+require "./preview3/guest_content"
+require "./preview3/received_content"
 
 module Awsm::WASI::HTTP
   # :nodoc:
@@ -22,10 +24,6 @@ module Awsm::WASI::HTTP
     private SENT     = Types::ResultType.new(nil, Codec::ERROR_TYPE)
     private TRAILERS = Types::ResultType.new(Types::OptionType.new(Types::OwnType.new(FIELDS.type)), Codec::ERROR_TYPE)
 
-    # Content dropped after the guest stopped reading, in order to get to the
-    # trailers.
-    private MAX_SKIPPED = Body::CAPACITY
-
     def define(linker : Component::Linker) : Nil
       linker.interface("wasi:http/types@#{VERSION}") do |interface|
         definition = Bindings::Definition.new(interface)
@@ -35,15 +33,19 @@ module Awsm::WASI::HTTP
         request(definition)
         response(definition)
       end
-      linker.interface("wasi:http/client@#{VERSION}") do |interface|
-        definition = Bindings::Definition.new(interface)
-        definition.resource("request", REQUEST)
-        definition.resource("response", RESPONSE)
-        definition.waiting("send") do |call|
-          RESPONSE.own(call.host, Access.of(call.store).send(REQUEST.take(call[0]))).try { |response| V.ok(response) }
-        rescue ex : Error
-          V.error(Codec.error(ex))
-        end
+      linker.interface("wasi:http/client@#{VERSION}") { |interface| exchange(Bindings::Definition.new(interface), "send") }
+      # Components that answer requests may import what they export, to pass
+      # requests on. There is nobody behind the host but the network.
+      linker.interface("wasi:http/handler@#{VERSION}") { |interface| exchange(Bindings::Definition.new(interface), "handle") }
+    end
+
+    private def exchange(definition, name : String) : Nil
+      definition.resource("request", REQUEST)
+      definition.resource("response", RESPONSE)
+      definition.waiting(name) do |call|
+        V.ok(RESPONSE.own(call.host, Access.of(call.store).send(REQUEST.take(call[0]))))
+      rescue ex : Error
+        V.error(Codec.error(ex))
       end
     end
 
@@ -100,31 +102,12 @@ module Awsm::WASI::HTTP
       headers = FIELDS.take(call[0]).freeze
       contents = call.option(1).as(Component::StreamReader?)
       trailers = call[2].as(Component::FutureReader)
+      if contents && (body = ReceivedContent.reclaim(contents, trailers, headers))
+        return {headers, Access.of(call.store).adopt(body)}
+      end
       body = contents ? Access.of(call.store).outgoing_body(headers) : Body.new(length: 0_u64)
-      call.host.transfer(call.store) do
-        fill(body, contents, trailers)
-      rescue ex : Component::LockedDown
-        body.fail(Error.new(:internal_error, "the component failed"))
-        raise ex
-      ensure
-        contents.try(&.close)
-        trailers.close
-      end
+      GuestContent.new(call.host, call.store, contents, trailers).fill(body)
       {headers, body}
-    end
-
-    private def fill(body : Body, contents : Component::StreamReader?, trailers : Component::FutureReader) : Nil
-      while bytes = contents.try(&.read_bytes(Streams::CHUNK))
-        return unless body.write(bytes)
-      end
-      contents.try(&.close)
-      result = trailers.read.as(Component::Values::Result?)
-      return body.fail(Error.new(:internal_error, "no trailers were provided")) unless result
-      payload = result.payload
-      return body.fail(Codec.to_error(payload.as(Value))) if result.error?
-      body.finish(payload.as(Component::Values::Option).value.try { |fields| FIELDS.take(fields) })
-    rescue Error
-      # The body keeps the error for its reader.
     end
 
     # A future that tells how sending went.
@@ -143,44 +126,7 @@ module Awsm::WASI::HTTP
     # trailers. The second argument tells how handling the message went.
     private def incoming(call : Bindings::Call, body : Body, transmission : Transmission) : Value
       settle(call, call[1].as(Component::FutureReader), transmission)
-      host, store = call.host, call.store
-      writer, content = store.stream(Types::U8)
-      outcome, trailers = store.future(TRAILERS)
-      abandoned = Latch.new
-      writer.on_reader_gone { abandoned.open }
-      host.transfer(store) do
-        result = begin
-          deliver(body, writer, abandoned)
-          V.ok(V.option(body.trailers.try { |fields| FIELDS.own(host, fields.freeze) }))
-        rescue ex : Error
-          V.error(Codec.error(ex))
-        end
-        # The guest may rely on this order.
-        writer.close
-        outcome.write(result)
-      ensure
-        body.close
-        writer.close
-        outcome.close
-      end
-      V.tuple(content, trailers)
-    end
-
-    private def deliver(body : Body, writer : Component::StreamWriter, abandoned : Latch) : Nil
-      buffer = Bytes.new(Streams::CHUNK)
-      ended = false
-      Transfers.supply(writer, BodyInput.new(body), abandoned) do
-        next true unless count = body.try_read(buffer)
-        ended = count == 0
-        !ended && writer.write(buffer[0, count])
-      end
-      skipped = 0
-      until ended
-        count = body.read(buffer)
-        ended = count == 0
-        skipped += count
-        raise Error.new(:response_incomplete) if skipped > MAX_SKIPPED
-      end
+      ReceivedContent.new(body).supply(call.host, call.store)
     end
 
     private def settle(call : Bindings::Call, result : Component::FutureReader, transmission : Transmission) : Nil

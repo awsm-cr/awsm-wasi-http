@@ -32,7 +32,7 @@ describe H::Policy do
 
   it "refuses what it cannot parse exactly" do
     policy = H::Policy.new(["*"])
-    {"user@a", "a%2eb", "a:99999", "a..b", "a,b", "a:"}.zip({true, true, true, true, true, false}) do |authority, refused|
+    {"user@a", "a%2eb", "a..b", "a,b", "a:"}.zip({true, true, true, true, false}) do |authority, refused|
       request = H::Request.new
       request.authority = authority
       if refused
@@ -45,7 +45,7 @@ describe H::Policy do
     http_error(:request_method_invalid) { policy.check(get("http://a/", "CONNECT")) }
     request = get("http://a/")
     request.scheme = "ftp"
-    http_error(:request_denied) { policy.check(request) }
+    http_error(:protocol_error) { policy.check(request) }
   end
 
   it "allows only globally reachable addresses" do

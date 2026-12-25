@@ -16,6 +16,10 @@ module Awsm::WASI::HTTP
     # Time a component has to finish its work once its response was sent.
     property grace_period : Time::Span = 5.seconds
 
+    # Longest time that a request may take from its arrival to the end of its
+    # response, after which the component is stopped. nil allows any.
+    property time_limit : Time::Span?
+
     # *linker* must define what the component imports. *config* applies to all
     # requests, *limits* to each. *client* sends the component's own requests,
     # which are denied without one.
@@ -28,42 +32,76 @@ module Awsm::WASI::HTTP
     # Raises `Error` if the component reported one, and whatever else made it
     # fail. The response must be sent or closed, which ends the instance.
     def call(request : Request) : Response
-      store = Component::Store.new(@limits)
-      host = store.attach(Host.new(@config))
-      store.attach(Access.new(@client))
+      run = Run.new(@limits, @config, @client)
+      time_limit.try { |limit| run.stop_after(limit) }
       begin
-        instance = @linker.instantiate(store, @component)
+        instance = @linker.instantiate(run.store, @component)
         if instance.func?(SERVICE)
-          serve(instance, store, host, request)
+          serve(instance, run, request)
         elsif instance.func?(PROXY)
-          proxy(instance, store, host, request)
+          proxy(instance, run, request)
         else
           raise Component::LinkError.new("component does not export wasi:http/handler")
         end
       rescue ex
-        finish(store, host)
+        run.finish
         raise ex
       end
     end
 
-    private def serve(instance, store, host, request) : Response
-      result = instance.call(SERVICE, Preview3::REQUEST.own(host, request)).as(Component::Values::Result)
+    # What one request's instance runs in.
+    private class Run
+      getter store : Component::Store
+      getter host : Host
+
+      def initialize(limits : Runtime::ExecutionLimits, config : Config, client : Client?)
+        @store = Component::Store.new(limits)
+        @host = @store.attach(Host.new(config))
+        @store.attach(Access.new(client))
+        @finished = Atomic(Bool).new(false)
+        @end = Latch.new
+      end
+
+      # Ends the instance unless that happened already.
+      def finish : Nil
+        return if @finished.swap(true)
+        @end.open
+        @host.close
+        @store.close
+      end
+
+      def stop_after(limit : Time::Span) : Nil
+        deadline = DeadlinePollable.new(Time.instant + limit)
+        spawn(name: "awsm-http-limit") do
+          Pollable.wait([@end, deadline] of Pollable)
+          next if @end.ready?
+          Server::Log.warn { "component stopped: it took longer than #{limit}" }
+          # Closes the host last, whose resources a running component uses.
+          @host.stop
+          @store.close
+          finish
+        end
+      end
+    end
+
+    private def serve(instance : Component::Instance, run : Run, request : Request) : Response
+      result = instance.call(SERVICE, Preview3::REQUEST.own(run.host, request)).as(Component::Values::Result)
       raise Codec.to_error(result.payload.as(Component::Value)) if result.error?
       response = Preview3::RESPONSE.take(result.payload.as(Component::Value))
       spawn(name: "awsm-http-component") do
         response.transmission.wait
         # The component may want to know about it.
-        host.settle(grace_period)
-        finish(store, host)
+        run.host.settle(grace_period)
+        run.finish
       end
       response
     end
 
     # A 0.2 component produces the body before its function returns.
-    private def proxy(instance, store, host, request) : Response
-      outparam = Preview2::ResponseOutparam.new
-      incoming = Preview2::INCOMING_REQUEST.own(host, Preview2::Message.new(request))
-      parameter = Preview2::OUTPARAM.own(host, outparam)
+    private def proxy(instance : Component::Instance, run : Run, request : Request) : Response
+      outparam = Preview2::ResponseOutparam.new(request)
+      incoming = Preview2::INCOMING_REQUEST.own(run.host, Preview2::Message.new(request))
+      parameter = Preview2::OUTPARAM.own(run.host, outparam)
       spawn(name: "awsm-http-component") do
         instance.call(PROXY, incoming, parameter)
         outparam.close
@@ -72,14 +110,9 @@ module Awsm::WASI::HTTP
         outparam.set(ex)
       ensure
         # Breaks off a body that was not finished.
-        finish(store, host)
+        run.finish
       end
       outparam.wait
-    end
-
-    private def finish(store : Component::Store, host : Host) : Nil
-      host.close
-      store.close
     end
   end
 end

@@ -1,6 +1,7 @@
 require "http/client/response"
 require "http/request"
 require "http/content"
+require "./chunked_reader"
 require "./message"
 
 module Awsm::WASI::HTTP
@@ -36,6 +37,14 @@ module Awsm::WASI::HTTP
       elsif content && response.body.length && !response.headers.has?("content-length")
         io << "Content-Length: " << response.body.length << "\r\n"
       end
+      io << "\r\n"
+      io.flush
+    end
+
+    # An interim response, which another one follows.
+    def write_interim_response(io : ::IO, status : Int32, headers : Fields) : Nil
+      io << "HTTP/1.1 " << status << ' ' << ::HTTP::Status.new(status).description << "\r\n"
+      write_fields(io, headers)
       io << "\r\n"
       io.flush
     end
@@ -76,7 +85,10 @@ module Awsm::WASI::HTTP
         raise Error.new(:protocol_error, cause: ex)
       end
       raise Error.new(:protocol_error) if request.is_a?(::HTTP::Status)
-      check_framing(request.headers) if request
+      if request
+        check_framing(request.headers)
+        request.body = decodable(io, request.body)
+      end
       request
     end
 
@@ -86,7 +98,7 @@ module Awsm::WASI::HTTP
         response = parse(io, method)
         raise Error.new(:upgrade_failed) if response.status_code == 101
         next if response.status_code < 200
-        check_framing(response.headers)
+        check_framing(response.headers, chunked_first: true)
         return response
       end
       raise Error.new(:protocol_error)
@@ -101,7 +113,7 @@ module Awsm::WASI::HTTP
       bodiless = status.informational? || status.no_content? || status.not_modified? || method == "HEAD"
       kind = bodiless ? ::HTTP::BodyType::Prohibited : ::HTTP::BodyType::Mandatory
       refusal = ::HTTP.parse_headers_and_body(io, body_type: kind, decompress: false) do |headers, body|
-        return ::HTTP::Client::Response.new(status, nil, headers, nil, match[1], body)
+        return ::HTTP::Client::Response.new(status, nil, headers, nil, match[1], decodable(io, body))
       end
       case refusal
       when nil                               then raise Error.new(:connection_terminated)
@@ -116,11 +128,17 @@ module Awsm::WASI::HTTP
       raise Error.new(:protocol_error, cause: ex)
     end
 
-    # A message whose end is ambiguous is refused.
-    private def check_framing(headers : ::HTTP::Headers) : Nil
+    private def decodable(io : ::IO, content : ::IO?) : ::IO?
+      content.is_a?(::HTTP::ChunkedContent) ? ChunkedReader.new(io) : content
+    end
+
+    # A message whose end is ambiguous is refused. Being chunked may overrule
+    # announced lengths though where nothing follows the message, so that
+    # disagreement about its end does no harm.
+    private def check_framing(headers : ::HTTP::Headers, chunked_first : Bool = false) : Nil
       lengths = headers.get?("content-length")
       if coding = headers.get?("transfer-encoding")
-        raise Error.new(:protocol_error) if lengths
+        raise Error.new(:protocol_error) if lengths && !chunked_first
         raise Error.new(:response_transfer_coding, coding.join(", ")) unless coding.size == 1 && coding[0].compare("chunked", case_insensitive: true) == 0
       elsif lengths
         text = lengths[0]
@@ -137,7 +155,7 @@ module Awsm::WASI::HTTP
       while (count = io.read(buffer)) > 0
         return unless body.write(buffer[0, count])
       end
-      trailers = io.is_a?(::HTTP::ChunkedContent) && !io.headers.empty? ? Fields.received(io.headers) : nil
+      trailers = io.is_a?(ChunkedReader) && !io.trailers.empty? ? Fields.received(io.trailers) : nil
       body.finish(trailers)
     end
   end

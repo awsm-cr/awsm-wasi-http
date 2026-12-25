@@ -14,8 +14,8 @@ module Awsm::WASI::HTTP
     # Notified on every change.
     getter signal : Signal = Signal.new
 
-    # The exact size, if it is known in advance.
-    getter length : UInt64?
+    @length : UInt64?
+    @limit : UInt64?
 
     # *too_long* and *too_short* are reported when the producer writes more than
     # *length* or *limit*, or less than *length*.
@@ -25,11 +25,27 @@ module Awsm::WASI::HTTP
       @chunks = Deque(Bytes).new
       @buffered = 0
       @written = 0_u64
+      @consumed = 0_u64
+      @holds = 0
       @finished = false
       @closed = false
+      @overrun = false
+      @awaited = Atomic(Bool).new(false)
       @error = nil.as(Error?)
       @trailers = nil.as(Fields?)
       @on_close = nil.as((-> Nil)?)
+    end
+
+    # The exact size of what is left to read, if it is known in advance.
+    def length : UInt64?
+      signal.wait_until { @lock.read { @holds == 0 } } unless @length.nil?
+      @lock.read { @length.try { |length| length - @consumed } }
+    end
+
+    # Fails writes that make the body longer than *limit*, also if more was
+    # allowed so far.
+    def restrict(limit : UInt64) : Nil
+      @lock.write { @limit = Math.min(limit, @limit || limit) }
     end
 
     # A finished body holding *content*.
@@ -52,7 +68,8 @@ module Awsm::WASI::HTTP
     end
 
     # Writes everything, waiting for the consumer as needed. Returns false if
-    # the consumer is gone. Raises `Error` if the body failed or grows too long.
+    # the consumer is gone. Raises `Error` if the body failed or grows too long;
+    # nothing of the write that is too much gets through.
     def write(bytes : Bytes) : Bool
       until bytes.empty?
         signal.wait_until { write_ready? }
@@ -68,6 +85,7 @@ module Awsm::WASI::HTTP
         @error.try { |error| raise error }
         return nil if @closed
         raise Error.new(:internal_error, "body was already finished") if @finished
+        check_size(bytes)
         accepted = Math.min(bytes.size, CAPACITY - @buffered)
         push(bytes[0, accepted])
         accepted
@@ -79,10 +97,11 @@ module Awsm::WASI::HTTP
       raise ex
     end
 
-    # Marks the end. Fails the body and raises `Error` if it is shorter than
-    # announced.
+    # Marks the end. Raises `Error` if the body is shorter than announced, which
+    # makes it fail, or longer.
     def finish(trailers : Fields? = nil) : Nil
       @lock.write do
+        @error.try { |error| raise error } if @overrun
         return if @finished || @closed || @error
         if (length = @length) && @written < length
           @error = Error.new(@too_short, size: @written)
@@ -101,9 +120,17 @@ module Awsm::WASI::HTTP
       signal.notify
     end
 
+    # Waits until the consumer asks for content, so that it need not be produced
+    # before. Returns false if the consumer is gone.
+    def wait_for_reader : Bool
+      signal.wait_until { @awaited.get || @lock.read { @closed } }
+      !@lock.read { @closed }
+    end
+
     # Whether a read would return without waiting.
     def read_ready? : Bool
-      @lock.read { @buffered > 0 || @finished || @closed || !@error.nil? }
+      expect_content
+      @lock.read { @holds == 0 && (@buffered > 0 || @finished || @closed || !@error.nil?) }
     end
 
     # Reads at least one byte, waiting for it. Returns 0 at the end.
@@ -115,20 +142,50 @@ module Awsm::WASI::HTTP
 
     # Like `#read`, but returns nil instead of waiting.
     def try_read(slice : Bytes) : Int32?
-      count = @lock.write do
+      chunk = peek || return nil
+      count = Math.min(slice.size, chunk.size)
+      slice.copy_from(chunk[0, count])
+      skip(count)
+      count
+    end
+
+    # Some of what `#read` returns next, without waiting for it: nothing at the
+    # end, and nil if it is not there yet. Raises `Error` if the body failed.
+    def peek : Bytes?
+      expect_content
+      @lock.read do
+        next nil if @holds > 0
         chunk = @chunks.first?
-        unless chunk
-          @error.try { |error| raise error }
-          return @finished || @closed ? 0 : nil
-        end
-        taken = Math.min(slice.size, chunk.size)
-        slice.copy_from(chunk[0, taken])
-        taken == chunk.size ? @chunks.shift : (@chunks[0] = chunk + taken)
-        @buffered -= taken
-        taken
+        next chunk if chunk
+        @error.try { |error| raise error }
+        @finished || @closed ? Bytes.empty : nil
+      end
+    end
+
+    # Takes *count* bytes of what `#peek` returned.
+    def skip(count : Int32) : Nil
+      return if count == 0
+      @lock.write do
+        # The body may have been closed since.
+        chunk = @chunks.first? || next
+        count == chunk.size ? @chunks.shift : (@chunks[0] = chunk + count)
+        @buffered -= count
+        @consumed += count
       end
       signal.notify
-      count
+    end
+
+    # :nodoc:
+    # Makes readers wait until `#release`, because somebody else still has to
+    # `#skip` what they must not get.
+    def hold : Nil
+      @lock.write { @holds += 1 }
+    end
+
+    # :nodoc:
+    def release : Nil
+      @lock.write { @holds -= 1 }
+      signal.notify
     end
 
     # Reads everything that is left.
@@ -149,6 +206,7 @@ module Awsm::WASI::HTTP
     # Waits for the producer to end and returns its trailers.
     # Raises `Error` if the body failed.
     def trailers : Fields?
+      expect_content
       signal.wait_until { @lock.read { @finished || @closed || !@error.nil? } }
       @error.try { |error| raise error }
       @trailers
@@ -181,17 +239,25 @@ module Awsm::WASI::HTTP
       push(bytes)
     end
 
+    private def expect_content : Nil
+      signal.notify unless @awaited.swap(true)
+    end
+
     private def writable? : Bool
       !@finished && !@closed && @error.nil?
     end
 
+    # Fails if the whole write goes too far, also if only a part of it fits now.
+    private def check_size(bytes : Bytes) : Nil
+      total = @written + bytes.size
+      return if {@length, @limit}.none? { |maximum| maximum && total > maximum }
+      @overrun = true
+      raise Error.new(@too_long, size: total)
+    end
+
     private def push(bytes : Bytes) : Nil
       return if bytes.empty?
-      total = @written + bytes.size
-      if {@length, @limit}.any? { |maximum| maximum && total > maximum }
-        raise Error.new(@too_long, size: total)
-      end
-      @written = total
+      @written += bytes.size
       @chunks << bytes.dup
       @buffered += bytes.size
     end

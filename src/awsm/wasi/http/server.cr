@@ -94,8 +94,10 @@ module Awsm::WASI::HTTP
 
     private def respond(io : DeadlineIO, head : ::HTTP::Request, request : Request) : Nil
       receive(io, head, request.body)
+      request.informer = informer(io) unless head.version == "HTTP/1.0"
       begin
         response = @block.call(request)
+        raise Error.new(:protocol_error, "interim responses need another one to follow") if response.status < 200
         unless declared_length_correct?(response, request)
           response.transmission.finish(Error.new(:response_body_size))
           raise Error.new(:response_body_size)
@@ -108,18 +110,30 @@ module Awsm::WASI::HTTP
       send(io, head, response)
     end
 
+    private def informer(io : DeadlineIO) : Proc(Int32, Fields, Nil)
+      ->(status : Int32, headers : Fields) do
+        Wire.write_interim_response(io, status, headers)
+    rescue ex : ::IO::Error
+      raise Error.new(:connection_terminated, cause: ex)
+      end
+    end
+
     # Starts filling the request body, first inviting a client that asks to.
     private def receive(io : DeadlineIO, head : ::HTTP::Request, body : Body) : Nil
       content = head.body
-      if content.is_a?(::HTTP::Content) && head.headers["Expect"]?.try(&.compare("100-continue", case_insensitive: true)) == 0
-        content.expects_continue = false
+      if content && head.headers["Expect"]?.try(&.compare("100-continue", case_insensitive: true)) == 0
+        content.expects_continue = false if content.is_a?(::HTTP::Content)
         io << "HTTP/1.1 100 Continue\r\n\r\n"
         io.flush
       end
       spawn(name: "awsm-http-receive") do
         Wire.receive(content, body)
       rescue ex
-        body.fail(ex.is_a?(Error) ? ex : Error.new(:connection_terminated, cause: ex))
+        body.fail(case ex
+        when Error      then ex
+        when FieldError then Error.new(:request_trailer_section_size, cause: ex)
+        else                 Error.new(:connection_terminated, cause: ex)
+        end)
       end
     end
 
@@ -154,11 +168,14 @@ module Awsm::WASI::HTTP
       request = Request.new(headers, Body.new(length, max_request_body))
       request.method = head.method
       request.scheme = "http"
+      host = hosts.first?.presence
+      return nil unless host.nil? || Syntax.host?(host)
       if absolute = head.resource.match(%r{\Ahttps?://([^/?#]+)(.*)\z}i)
+        return nil unless Syntax.host?(absolute[1])
         request.authority = absolute[1]
         request.path_with_query = absolute[2]
       else
-        request.authority = hosts.first?.presence
+        request.authority = host
         request.path_with_query = head.resource
       end
       request

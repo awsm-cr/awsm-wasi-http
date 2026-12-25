@@ -20,17 +20,20 @@ describe H::Request do
       request.authority = text
       request.authority.should eq text
     end
-    {"", "::", ":@", "@@", " ", "#", "a:b", "a/b", "a\r\nb", "a\n", "é"}.each do |text|
+    {"", "::", ":@", "@@", " ", "#", "a:b", "a/b", "a\r\nb", "a\n", "é", "a:65536"}.each do |text|
       expect_raises(ArgumentError) { request.authority = text }
     end
 
-    {"/", "/a?b", "?a", "*", "/é"}.each do |text|
+    {"/", "/a?b", "?a", "/é"}.each do |text|
       request.path_with_query = text
       request.path_with_query.should eq text
     end
     request.path_with_query = ""
     request.path_with_query.should eq "/"
-    {"a", "http://a/", "/ ", "/#a", "/\r\nX: y"}.each { |text| expect_raises(ArgumentError) { request.path_with_query = text } }
+    {"*", "a", "http://a/", "/ ", "/#a", "/\r\nX: y"}.each { |text| expect_raises(ArgumentError) { request.path_with_query = text } }
+    request.method = "OPTIONS"
+    request.path_with_query = "*"
+    request.path_with_query.should eq "*"
   end
 end
 

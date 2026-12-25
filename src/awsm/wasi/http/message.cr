@@ -52,7 +52,21 @@ module Awsm::WASI::HTTP
     property timeouts : Timeouts = Timeouts.new
     getter transmission : Transmission = Transmission.new
 
+    # :nodoc:
+    # Sends interim responses to where the request came from.
+    setter informer : Proc(Int32, Fields, Nil)?
+
     def initialize(@headers : Fields = Fields.new, @body : Body = Body.of(""))
+    end
+
+    # Sends an interim response, such as 103 Early Hints, to the client a
+    # `Server` got this request from. Raises `Error` if *status* is not that of
+    # an interim response, or if the client cannot receive any.
+    def inform(status : Int32, headers : Fields = Fields.new) : Nil
+      raise Error.new(:protocol_error) unless 100 <= status <= 199
+      raise Error.new(:internal_error, "protocols cannot be switched") if status == 101
+      informer = @informer || raise Error.new(:internal_error, "interim responses are not supported")
+      informer.call(status, headers)
     end
 
     # The setters raise `ArgumentError` for values that are not valid syntax.
@@ -74,14 +88,27 @@ module Awsm::WASI::HTTP
 
     def path_with_query=(value : String?)
       value = "/" if value == ""
-      raise ArgumentError.new("invalid path") unless value.nil? || Syntax.path_with_query?(value)
+      raise ArgumentError.new("invalid path") unless valid_path?(value)
       @path_with_query = value
+    end
+
+    private def valid_path?(value : String?) : Bool
+      return true if value.nil?
+      # This addresses a server rather than anything on it.
+      return method == "OPTIONS" || authority.nil? if value == "*"
+      Syntax.path_with_query?(value)
     end
 
     # Gives up on a request that was not sent, or whose rest is not wanted.
     def close : Nil
+      refuse(Error.new(:internal_error, "the request was not sent"))
+    end
+
+    # :nodoc:
+    # Gives up on the request because of an error.
+    def refuse(error : Error) : Nil
       body.close
-      transmission.finish(Error.new(:internal_error, "the request was not sent"))
+      transmission.finish(error)
     end
   end
 

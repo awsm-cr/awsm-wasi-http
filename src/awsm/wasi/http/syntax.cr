@@ -18,18 +18,26 @@ module Awsm::WASI::HTTP
       first.unsafe_chr.ascii_letter? && text.each_byte.all? { |byte| alphanumeric?(byte) || "+-.".to_slice.includes?(byte) }
     end
 
-    # A path with an optional query, or `*`. Raw UTF-8 is accepted, as it is
-    # common in practice.
+    # A path with an optional query. Raw UTF-8 is accepted, as it is common in
+    # practice.
     def path_with_query?(text : String) : Bool
-      return true if text == "*"
       {'/', '?'}.any? { |start| text.starts_with?(start) } && text.each_byte.all? { |byte| byte > 0x20 && !byte.unsafe_chr.in?('\u007f', '#', '<', '>', '`') }
     end
 
-    private AUTHORITY = %r{\A(?:[-\w.~%!$&'()*+,;=:]*@)?(?:\[[0-9A-Fa-f:.]+\]|[-\w.~%!$&'()*+,;=]+)(?::[0-9]{0,5})?\z}
+    private AUTHORITY = %r{\A(?:[-\w.~%!$&'()*+,;=:]*@)?(?:\[[0-9A-Fa-f:.]+\]|[-\w.~%!$&'()*+,;=]+)(?::([0-9]{0,5}))?\z}
 
-    # Any authority RFC 3986 allows, including ones no request is sent to.
+    # Any authority RFC 3986 allows, including ones no request is sent to, as
+    # with user information.
     def authority?(text : String) : Bool
-      text.bytesize <= 4096 && text.ascii_only? && AUTHORITY.matches?(text)
+      return false unless text.bytesize <= 4096 && text.ascii_only?
+      match = text.match(AUTHORITY) || return false
+      port = match[1]?
+      port.nil? || port.empty? || port.to_i <= 65_535
+    end
+
+    # Whether a received request may name this server like that.
+    def host?(text : String) : Bool
+      authority?(text) && !text.includes?('@') && !text.ends_with?(':')
     end
 
     # Splits `host[:port]`. The host is lower-cased and an IPv6 address loses

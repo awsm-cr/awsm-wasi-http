@@ -53,9 +53,11 @@ module Awsm::WASI::HTTP::Preview2
   class ResponseOutparam
     @outcome : Response | Exception | Nil
 
-    def initialize
+    def initialize(@request : Request)
       @ready = Latch.new
     end
+
+    delegate inform, to: @request
 
     # Only the first outcome counts.
     def set(outcome : Response | Exception) : Nil

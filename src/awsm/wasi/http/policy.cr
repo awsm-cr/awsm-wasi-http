@@ -46,7 +46,8 @@ module Awsm::WASI::HTTP
     # Raises `Error` unless the request may be sent.
     def check(request : Request) : Target
       scheme = request.scheme || "https"
-      raise Error.new(:request_denied) unless allowed_schemes.includes?(scheme) && scheme.in?("http", "https")
+      raise Error.new(:protocol_error) unless scheme.in?("http", "https")
+      raise Error.new(:request_denied) unless allowed_schemes.includes?(scheme)
       authority = request.authority || raise Error.new(:request_uri_invalid)
       host, port = Syntax.split_authority(authority) || raise Error.new(:request_uri_invalid)
       port ||= scheme == "https" ? 443 : 80

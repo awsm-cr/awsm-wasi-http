@@ -31,9 +31,15 @@ module Awsm::WASI::HTTP
       exchange(request)
     rescue ex
       error = translate(ex, :connection_timeout)
-      request.body.close
-      request.transmission.finish(error)
+      request.refuse(error)
       raise error
+    end
+
+    # Raises `Error` if the request is malformed or not permitted, which `#send`
+    # tells as well.
+    def check(request : Request) : Nil
+      @policy.check(request)
+      check_length(request)
     end
 
     private def exchange(request : Request) : Response
@@ -68,7 +74,7 @@ module Awsm::WASI::HTTP
       rescue ex
         # A failed transmission closes the connection and is the actual cause.
         failure = request.transmission.finished? ? request.transmission.wait : nil
-        raise failure || translate(ex, :response_timeout)
+        raise failure || translate(ex, :connection_read_timeout)
       end
       connection.raw.deadline = nil
       connection.raw.idle = shorter(request.timeouts.between_bytes, @policy.between_bytes_timeout)
@@ -94,13 +100,20 @@ module Awsm::WASI::HTTP
         raise Error.new(:response_header_section_size, cause: ex)
       end
       content = head.body_io?
-      length = content ? headers.content_length : 0_u64
+      length = announced_length(content, headers)
       raise Error.new(:response_body_size, size: length) if length && length > @policy.max_response_body
       raise Error.new(:protocol_error) unless head.status_code < 600
       body = Body.new(length, @policy.max_response_body, too_long: :response_body_size, too_short: :response_incomplete)
       body.on_close { connection.close }
       spawn(name: "awsm-http-receive") { receive(connection, content, body) }
       Response.new(head.status_code, headers, body)
+    end
+
+    # A transfer coding, which is the only way to announce a length twice, counts
+    # more than a length.
+    private def announced_length(content : ::IO?, headers : Fields) : UInt64?
+      return 0_u64 unless content
+      headers.content_length unless content.is_a?(ChunkedReader)
     end
 
     private def receive(connection : Connector::Connection, content : ::IO?, body : Body) : Nil
@@ -117,7 +130,7 @@ module Awsm::WASI::HTTP
       declared = begin
         request.headers.content_length
       rescue ex : FieldError
-        raise Error.new(:request_body_size, cause: ex)
+        raise Error.new(:internal_error, "content-length is not one plain number", cause: ex)
       end
       length = request.body.length
       raise Error.new(:request_body_size, size: length) if declared && declared != length

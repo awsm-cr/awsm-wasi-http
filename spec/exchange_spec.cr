@@ -176,25 +176,33 @@ describe H::Client do
     http_error(:connection_refused) { World.new.client.send(get("http://a.test/")) }
     http_error(:request_denied) { World.new.client.send(get("http://example.com/")) }
     http_error(:request_body_size) { World.new.client.send(get("http://a.test/", headers: fields({"content-length", "5"}))) }
-    http_error(:request_body_size) { World.new.client.send(get("http://a.test/", headers: fields({"content-length", "x"}))) }
+    http_error(:internal_error) { World.new.client.send(get("http://a.test/", headers: fields({"content-length", "x"}))) }
   end
 
   it "refuses responses whose end is ambiguous" do
     {
-      "HTTP/1.1 200 OK\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n" => H::ErrorKind::ProtocolError,
-      "HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nab"                 => H::ErrorKind::ProtocolError,
-      "HTTP/1.1 200 OK\r\nContent-Length: +1\r\n\r\na"                                      => H::ErrorKind::ProtocolError,
-      "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n"                         => H::ErrorKind::ResponseTransferCoding,
-      "HTTP/1.1 101 Switching Protocols\r\n\r\n"                                            => H::ErrorKind::UpgradeFailed,
-      "nonsense\r\n\r\n"                                                                    => H::ErrorKind::ProtocolError,
-      "HTTP/1.1 100 Continue\r\n\r\n" * 20                                                  => H::ErrorKind::ProtocolError,
-      ""                                                                                    => H::ErrorKind::ConnectionTerminated,
+      "HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nab" => H::ErrorKind::ProtocolError,
+      "HTTP/1.1 200 OK\r\nContent-Length: +1\r\n\r\na"                      => H::ErrorKind::ProtocolError,
+      "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n"         => H::ErrorKind::ResponseTransferCoding,
+      "HTTP/1.1 101 Switching Protocols\r\n\r\n"                            => H::ErrorKind::UpgradeFailed,
+      "nonsense\r\n\r\n"                                                    => H::ErrorKind::ProtocolError,
+      "HTTP/1.1 100 Continue\r\n\r\n" * 20                                  => H::ErrorKind::ProtocolError,
+      ""                                                                    => H::ErrorKind::ConnectionTerminated,
     }.each do |answer, kind|
       world = World.new
       world.answer(answer)
       error = expect_raises(H::Error) { world.client.send(get("http://a.test/")) }
       {answer, error.kind}.should eq({answer, kind})
     end
+  end
+
+  it "follows the chunks of a response that announces lengths as well" do
+    world = World.new
+    world.answer("HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 9\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r\n0\r\n\r\n")
+    response = world.client.send(get("http://a.test/"))
+    response.headers.get("content-length").should eq ["1".to_slice, "9".to_slice]
+    response.body.length.should be_nil
+    text(response).should eq "ab"
   end
 
   it "skips interim responses" do
@@ -247,14 +255,14 @@ describe H::Client do
     world.answer("", hold: true)
     request = get("http://a.test/")
     request.timeouts = H::Timeouts.new(first_byte: 30.milliseconds)
-    http_error(:response_timeout) { world.client.send(request) }
+    http_error(:connection_read_timeout) { world.client.send(request) }
 
     # A trickle of bytes does not extend the deadline of the head.
     world = World.new
     world.answer("H", "T", "T", "P", "/", "1", ".", "1", " ", "2", hold: true)
     request = get("http://a.test/")
     request.timeouts = H::Timeouts.new(first_byte: 25.milliseconds)
-    http_error(:response_timeout) { world.client.send(request) }
+    http_error(:connection_read_timeout) { world.client.send(request) }
 
     world = World.new
     world.answer("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nab", hold: true)

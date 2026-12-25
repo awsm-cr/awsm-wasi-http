@@ -16,13 +16,18 @@ module Awsm::WASI::HTTP
     # :nodoc:
     # Sends a request and waits for the response head. Raises `Error`.
     def send(request : Request) : Response
-      if client = @client
-        return client.send(request)
-      end
-      error = Error.new(:request_denied)
-      request.body.close
-      request.transmission.finish(error)
-      raise error
+      check(request)
+      @client.as(Client).send(request)
+    end
+
+    # :nodoc:
+    # Raises `Error` if the request cannot be sent, which it gives up on.
+    def check(request : Request) : Nil
+      client = @client || raise Error.new(:request_denied)
+      client.check(request)
+    rescue ex : Error
+      request.refuse(ex)
+      raise ex
     end
 
     # :nodoc:
@@ -40,7 +45,18 @@ module Awsm::WASI::HTTP
         # Reported when the message is sent.
         nil
       end
-      Body.new(declared, @client.try(&.policy.max_request_body))
+      Body.new(declared, max_request_body)
+    end
+
+    # :nodoc:
+    # Applies the limits of `#outgoing_body` to a body that exists already.
+    def adopt(body : Body) : Body
+      max_request_body.try { |limit| body.restrict(limit) }
+      body
+    end
+
+    private def max_request_body : UInt64?
+      @client.try(&.policy.max_request_body)
     end
   end
 end
