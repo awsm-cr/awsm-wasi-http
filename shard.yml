@@ -4,17 +4,20 @@ version: 0.1.0
 authors:
   - Stephen Belanger <admin@stephenbelanger.com>
 
-crystal: '>= 1.18.2'
+crystal: '>= 1.22.0'
 
 dependencies:
   awsm-component-runtime:
     github: awsm-cr/awsm-component-runtime
+    version: ~> 0.1.0
   awsm-runtime:
     github: awsm-cr/awsm-runtime
+    version: ~> 0.1.0
   awsm-wasi:
     github: awsm-cr/awsm-wasi
+    version: ~> 0.1.0
   vsock:
     github: virtual-io-cr/vsock
-    version: ~> 1.1
+    version: ~> 1.1, >= 1.1.1
 
 license: MIT

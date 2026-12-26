@@ -13,6 +13,7 @@
 dependencies:
   awsm-wasi-http:
     github: awsm-cr/awsm-wasi-http
+    version: ~> 0.1.0
 ```
 
 ## Usage
