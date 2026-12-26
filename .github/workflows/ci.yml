@@ -45,3 +45,8 @@ jobs:
         with:
           crystal: latest
       - run: crystal tool format --check
+
+  wasi:
+    uses: awsm-cr/awsm-cli/.github/workflows/wasi.yml@main
+    with:
+      shard: awsm-wasi-http
