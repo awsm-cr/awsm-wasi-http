@@ -434,6 +434,14 @@ describe H::Server do
     http_error(:internal_error) { get("http://a.test/").inform(103) }
   end
 
+  it "tells the author of an interim response that it cannot be the last" do
+    world = World.new
+    transmission = nil
+    world.serve { |_| H::Response.new(103).tap { |response| transmission = response.transmission } }
+    world.client.send(get("http://a.test/")).status.should eq 500
+    transmission.not_nil!.wait.not_nil!.kind.should eq H::ErrorKind::ProtocolError
+  end
+
   it "does not disguise a failed response as a complete one" do
     world = World.new
     failure = nil

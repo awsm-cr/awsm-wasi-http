@@ -1,4 +1,4 @@
-;; Answers GET with status 202. Returns without an answer for HEAD, traps for POST,
+;; Answers GET with status 202, after an interim response if the server can send one. Returns without an answer for HEAD, traps for POST,
 ;; and never ends for methods of the client's own.
 (component
   (import "wasi:http/types@0.2.0" (instance $types
@@ -14,6 +14,7 @@
     (export "[method]incoming-request.method" (func (param "self" (borrow $request)) (result $method)))
     (export "[constructor]outgoing-response" (func (param "headers" (own $fields)) (result (own $response))))
     (export "[method]outgoing-response.set-status-code" (func (param "self" (borrow $response)) (param "status-code" u16) (result (result))))
+    (export "[method]response-outparam.send-informational" (func (param "self" (borrow $outparam)) (param "status" u16) (param "headers" (own $fields)) (result (result (error $error)))))
     (export "[static]response-outparam.set" (func (param "param" (own $outparam)) (param "response" (result (own $response) (error $error)))))))
   (alias export $types "incoming-request" (type $request))
   (alias export $types "response-outparam" (type $outparam))
@@ -26,6 +27,8 @@
     (memory (core memory $memory "memory")) (realloc (core func $memory "realloc"))))
   (core func $response (canon lower (func $types "[constructor]outgoing-response")))
   (core func $status (canon lower (func $types "[method]outgoing-response.set-status-code")))
+  (core func $inform (canon lower (func $types "[method]response-outparam.send-informational")
+    (memory (core memory $memory "memory")) (realloc (core func $memory "realloc"))))
   (core func $set (canon lower (func $types "[static]response-outparam.set") (memory (core memory $memory "memory"))))
   (core module $guest
     (import "host" "memory" (memory 1))
@@ -33,6 +36,7 @@
     (import "host" "method" (func $method (param i32 i32)))
     (import "host" "response" (func $response (param i32) (result i32)))
     (import "host" "status" (func $status (param i32 i32) (result i32)))
+    (import "host" "inform" (func $inform (param i32 i32 i32 i32)))
     (import "host" "set" (func $set (param i32 i32 i32 i32 i32 i32)))
     (func (export "handle") (param $request i32) (param $outparam i32)
       (local $reply i32)
@@ -40,6 +44,7 @@
       (if (i32.eq (i32.load8_u (i32.const 0)) (i32.const 1)) (then return))
       (if (i32.eq (i32.load8_u (i32.const 0)) (i32.const 2)) (then unreachable))
       (if (i32.load8_u (i32.const 0)) (then (loop br 0)))
+      (call $inform (local.get $outparam) (i32.const 103) (call $fields) (i32.const 0))
       (local.set $reply (call $response (call $fields)))
       (drop (call $status (local.get $reply) (i32.const 202)))
       (call $set (local.get $outparam) (i32.const 0) (local.get $reply) (i32.const 0) (i32.const 0) (i32.const 0))))
@@ -49,6 +54,7 @@
     (export "method" (func $method))
     (export "response" (func $response))
     (export "status" (func $status))
+    (export "inform" (func $inform))
     (export "set" (func $set))))))
   (func $handle (param "request" (own $request)) (param "response-out" (own $outparam))
     (canon lift (core func $guest "handle")))

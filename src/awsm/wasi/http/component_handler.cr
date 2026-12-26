@@ -17,8 +17,8 @@ module Awsm::WASI::HTTP
     property grace_period : Time::Span = 5.seconds
 
     # Longest time that a request may take from its arrival to the end of its
-    # response, after which the component is stopped, whatever it does. nil allows
-    # any, which lets a few clients or a stuck component occupy a server for good.
+    # response, after which the component is stopped and the body of its response
+    # breaks off. nil allows any, which lets a few clients or a stuck component occupy a server for good.
     property time_limit : Time::Span? = ComponentRun::TIME_LIMIT
 
     # Memory that the instances of all requests may take together, 2 GiB unless
@@ -61,6 +61,7 @@ module Awsm::WASI::HTTP
         raise Codec.to_error(result.payload.as(Component::Value)) if result.error?
         Preview3::RESPONSE.take(result.payload.as(Component::Value))
       end
+      run.limit(response.body)
       run.finish_after(response.transmission, grace_period)
       response
     end

@@ -21,7 +21,8 @@ module Awsm::WASI::HTTP
     property grace_period : Time::Span = 5.seconds
 
     # Longest time that each of the two instances may exist, including the time
-    # it takes to send a body it produces. nil allows any.
+    # it takes to send the body of its response, unless that is the handler's. nil
+    # allows any.
     property time_limit : Time::Span? = ComponentRun::TIME_LIMIT
 
     # Memory that all instances may take together, like that of
@@ -42,13 +43,14 @@ module Awsm::WASI::HTTP
     # the block fail. The response must be sent or closed.
     def call(request : Request, & : Request -> Response) : Response
       answered = Latch.new
-      action = run(REQUEST, answered) { |host| Preview3::REQUEST.own(host, request) }
+      instance, action = run(REQUEST, answered) { |host| Preview3::REQUEST.own(host, request) }
       name, message = Component.interpret(REQUEST) do
         variant = action.as(Component::Values::Variant)
         {variant.name, variant.payload.as(Component::Value)}
       end
       if name == "respond"
         response = Preview3::RESPONSE.take(message)
+        instance.limit(response.body)
       else
         forwarded = Preview3::REQUEST.take(message)
         begin
@@ -70,16 +72,19 @@ module Awsm::WASI::HTTP
     end
 
     private def respond(origin : Response, answered : Latch) : Response
-      result = run(RESPONSE, answered) { |host| Preview3::RESPONSE.own(host, origin) }
-      Preview3::RESPONSE.take(result)
+      body = origin.body
+      instance, result = run(RESPONSE, answered) { |host| Preview3::RESPONSE.own(host, origin) }
+      Preview3::RESPONSE.take(result).tap do |response|
+        instance.limit(response.body) unless response.body.same?(body)
+      end
     rescue ex
       origin.close
       raise ex
     end
 
-    # Calls one of the functions with what the block returns, and returns the
-    # value of its `ok`.
-    private def run(name : String, answered : Latch, & : Host -> Component::Resource) : Component::Value
+    # Calls one of the functions with what the block returns. Returns the instance and
+    # the value of its `ok`.
+    private def run(name : String, answered : Latch, & : Host -> Component::Resource) : {ComponentRun, Component::Value}
       run = ComponentRun.new(@limits, @config, @client, time_limit, memory_budget)
       begin
         instance = @linker.instantiate(run.store, @component)
@@ -90,7 +95,7 @@ module Awsm::WASI::HTTP
           result.payload.as(Component::Value).tap { |value| raise Codec.to_error(value) if result.error? }
         end
         run.finish_when_idle(answered, grace_period)
-        payload
+        {run, payload}
       rescue ex
         run.finish
         raise ex

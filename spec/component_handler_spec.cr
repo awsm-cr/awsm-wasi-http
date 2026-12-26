@@ -1,5 +1,7 @@
 require "./component_helper"
 
+private alias V = Awsm::Component::V
+
 private SERVICE = load_component({{ read_file("#{__DIR__}/components/service.wat") }})
 private PROXY   = load_component({{ read_file("#{__DIR__}/components/proxy.wat") }})
 
@@ -32,6 +34,44 @@ describe H::ComponentHandler do
     response.close
   end
 
+  it "sends interim responses of a component of WASI 0.2" do
+    network = VSock::TCP.memory
+    answering = handler(PROXY)
+    server = H::Server.new(network.server.new("93.184.216.34", 80)) { |request| answering.call(request) }
+    spawn { server.listen }
+    socket = network.socket.new("93.184.216.34", 80)
+    socket << "GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
+    socket.flush
+    socket.gets_to_end.should start_with "HTTP/1.1 103 \r\n\r\nHTTP/1.1 202 Accepted\r\n"
+    server.close
+  end
+
+  it "keeps the timeouts that a component sets" do
+    component = load_component(<<-WAT)
+      (component
+        (import "wasi:http/types@0.2.0" (instance $types
+          (export "request-options" (type $options (sub resource)))
+          (export "[constructor]request-options" (func (result (own $options))))
+          #{{"connect", "first-byte", "between-bytes"}.join('\n') do |name|
+              %[(export "[method]request-options.#{name}-timeout" (func (param "self" (borrow $options)) (result (option u64))))
+                (export "[method]request-options.set-#{name}-timeout" (func (param "self" (borrow $options)) (param "duration" (option u64)) (result (result))))]
+            end}))
+        (export "types" (instance $types)))
+      WAT
+    store = Awsm::Component::Store.new
+    store.attach(Awsm::WASI::Host.new)
+    guest = LINKER.instantiate(store, component)
+    options = guest.call("types#[constructor]request-options").as(Awsm::Component::Resource)
+    {"connect", "first-byte", "between-bytes"}.each_with_index(1) do |name, i|
+      get = -> { guest.call("types#[method]request-options.#{name}-timeout", options.borrow) }
+      get.call.should eq V.none
+      guest.call("types#[method]request-options.set-#{name}-timeout", options.borrow, V.some(i.to_u64)).should eq V.ok
+      get.call.should eq V.some(i.to_u64)
+    end
+    guest.call("types#[method]request-options.connect-timeout", options.borrow).should eq V.some(1_u64)
+    store.close
+  end
+
   it "reports components that give no answer" do
     expect_raises(H::Error) { handler(PROXY).call(get("http://a.test/", "HEAD")) }
     expect_raises(Awsm::Error::Trap, "unreachable") { handler(PROXY).call(get("http://a.test/", "POST")) }
@@ -45,6 +85,53 @@ describe H::ComponentHandler do
     started = Time.instant
     expect_raises(Awsm::Component::LockedDown) { slow.call(get("http://93.184.216.34/")) }
     (Time.instant - started).should be < 2.seconds
+  end
+
+  it "limits the time of a body that a component only passes on" do
+    client = with_client do |_|
+      body = H::Body.new
+      spawn do
+        while body.write("x".to_slice)
+          sleep 5.milliseconds
+        end
+      end
+      H::Response.new(200, body: body)
+    end
+    limited = handler(SERVICE, client)
+    limited.time_limit = 200.milliseconds
+    response = limited.call(get("http://93.184.216.34/"))
+    http_error(:response_timeout) { response.body.read_all }
+    response.close
+  end
+
+  it "ends the connections of a component that was stopped" do
+    arrived = Channel(Nil).new
+    proceed = Channel(Nil).new
+    client = with_client do |_|
+      arrived.send(nil)
+      proceed.receive
+      # More than anything on the way holds.
+      H::Response.new(200, body: H::Body.of(Bytes.new(200_000)))
+    end
+    client.policy.max_connections = 1
+    stopped = handler(SERVICE, client)
+    stopped.time_limit = 20.milliseconds
+    failure = Channel(Exception?).new
+    spawn do
+      stopped.call(get("http://93.184.216.34/"))
+      failure.send(nil)
+    rescue ex
+      failure.send(ex)
+    end
+    arrived.receive
+    failure.receive.should be_a(Awsm::Component::LockedDown)
+    proceed.send(nil)
+    # The connection is free again soon.
+    deadline = Time.instant + 10.seconds
+    until client.@active.get == 0
+      fail "the connection was kept" if Time.instant > deadline
+      sleep 1.millisecond
+    end
   end
 
   it "stops a component that only computes, and frees the processor" do

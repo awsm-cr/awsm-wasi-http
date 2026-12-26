@@ -18,6 +18,8 @@ module Awsm::WASI::HTTP
     # Whether nobody needs the instance any more.
     @spare : Atomic(Bool)
 
+    @answer : Body?
+
     # The instance is stopped after *time_limit*, whatever it does.
     def initialize(limits : Runtime::ExecutionLimits, config : Config, client : Client?, time_limit : Time::Span?, memory_budget : Runtime::MemoryBudget? = nil)
       @store = Component::Store.new(limits, memory_budget, thread_context: config.thread_context)
@@ -26,7 +28,23 @@ module Awsm::WASI::HTTP
       @finished = Atomic(Bool).new(false)
       @spare = Atomic(Bool).new(false)
       @end = Latch.new
+      @lock = Sync::RWLock.new
+      @expired = false
       time_limit.try { |limit| stop_after(limit) }
+    end
+
+    # Applies the time limit to the body of the answer as well, which may be one that
+    # the instance only passes on.
+    def limit(answer : Body) : Nil
+      expired = @lock.write do
+        @answer = answer
+        @expired
+      end
+      expire(answer) if expired
+    end
+
+    private def expire(answer : Body) : Nil
+      answer.fail(Error.new(:response_timeout))
     end
 
     # Ends the instance unless that happened already.
@@ -67,6 +85,7 @@ module Awsm::WASI::HTTP
         Server::Log.warn { "component stopped: it took longer than #{limit}" } unless @spare.get
         # A component gives way at these only. Closes the host last, whose
         # resources a running component uses.
+        @lock.write { @expired = true; @answer }.try { |answer| expire(answer) }
         @store.core.interrupt
         @host.stop
         @store.close

@@ -104,10 +104,14 @@ module Awsm::WASI::HTTP
       request.informer = informer(io) unless head.version == "HTTP/1.0"
       begin
         response = @block.call(request)
-        raise Error.new(:protocol_error, "interim responses need another one to follow") if response.status < 200
-        unless declared_length_correct?(response, request)
-          response.transmission.finish(Error.new(:response_body_size))
-          raise Error.new(:response_body_size)
+        problem = if response.status < 200
+                    Error.new(:protocol_error, "interim responses need another one to follow")
+                  elsif !declared_length_correct?(response, request)
+                    Error.new(:response_body_size)
+                  end
+        if problem
+          response.transmission.finish(problem)
+          raise problem
         end
       rescue ex
         Log.error(exception: ex) { "request failed" }
